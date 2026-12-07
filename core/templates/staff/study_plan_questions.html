@@ -1,0 +1,7 @@
+<section class="card mb-4">
+    <div class="card-body">
+        <h2 class="h5">Вопросы и комментарии</h2>
+        {% include "staff/study_plan_notes.html" with notes=study_notes section="questions" %}
+        {% if tab == "overview" %}<a href="?tab=questions">Все записи</a>{% endif %}
+    </div>
+</section>

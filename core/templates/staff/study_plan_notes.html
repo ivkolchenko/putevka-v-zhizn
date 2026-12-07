@@ -1,0 +1,18 @@
+{% for note in notes %}
+    <article class="border-top py-2">
+        <div class="small text-body-secondary">
+            {{ note.get_kind_display }} · {{ note.created_at|date:"d.m.Y H:i" }}
+            · Ответственный: {% firstof note.responsible.get_full_name note.responsible.username note.author.get_full_name note.author.username "Не указан" %}
+        </div>
+        {{ note.text|linebreaksbr }}
+    </article>
+{% empty %}
+    <p class="text-body-secondary">Записей пока нет.</p>
+{% endfor %}
+{% if note_form and tab == section %}
+    <form method="post" action="{% url 'staff_scholar_study_plan_update' user_obj.pk section %}">
+        {% csrf_token %}
+        {{ note_form.as_p }}
+        <button class="btn btn-primary" type="submit">Добавить запись</button>
+    </form>
+{% endif %}

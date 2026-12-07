@@ -26,6 +26,17 @@ def validate_vk_id_url(value):
 
 
 class StaffNote(models.Model):
+    class Kind(models.TextChoices):
+        COMMENT = "comment", "Комментарий"
+        STUDENT_QUESTION = "student_question", "Вопрос ученика"
+        STAFF_QUESTION = "staff_question", "Вопрос фонда"
+        WELLBEING = "wellbeing", "Эмоциональное состояние"
+
+    kind = models.CharField(max_length=20, choices=Kind.choices, default=Kind.COMMENT)
+    responsible = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name="staff_notes_responsible",
+    )
+
     target_user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="staff_notes")
 
     content_type = models.ForeignKey(ContentType, null=True, blank=True, on_delete=models.SET_NULL)

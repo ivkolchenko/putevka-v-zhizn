@@ -39,6 +39,15 @@
                 <a class="nav-link{% if tab == 'mocks' %} active{% endif %}"
                    {% if tab == 'mocks' %}aria-current="page"{% endif %}
                    href="{% url 'staff_scholar_study_plan' user_obj.id %}?tab=mocks">Пробники</a>
+                <a class="nav-link{% if tab == 'surveys' %} active{% endif %}"
+                   {% if tab == 'surveys' %}aria-current="page"{% endif %}
+                   href="?tab=surveys">Опросы</a>
+                <a class="nav-link{% if tab == 'emotion' %} active{% endif %}"
+                   {% if tab == 'emotion' %}aria-current="page"{% endif %}
+                   href="?tab=emotion">Эмоциональное состояние</a>
+                <a class="nav-link{% if tab == 'questions' %} active{% endif %}"
+                   {% if tab == 'questions' %}aria-current="page"{% endif %}
+                   href="?tab=questions">Вопросы и комментарии</a>
             </nav>
         </div>
     </div>
@@ -47,6 +56,7 @@
 {% block content %}
     <div class="container py-4">
         <h1 class="h3 mb-4">Индивидуальный учебный план</h1>
+        {% include "core/_messages.html" %}
 
         {% if tab == "overview" %}
             <section class="card mb-4" aria-labelledby="study-plan-personal-data">
@@ -87,11 +97,20 @@
                 </div>
             </section>
         {% endif %}
-        {% if tab != "mocks" %}
+        {% if tab == "overview" or tab == "subjects" %}
             {% include "staff/study_plan_subjects.html" %}
         {% endif %}
-        {% if tab != "subjects" %}
+        {% if tab == "overview" or tab == "mocks" %}
             {% include "staff/study_plan_mocks.html" %}
+        {% endif %}
+        {% if tab == "overview" or tab == "surveys" %}
+            {% include "staff/study_plan_surveys.html" %}
+        {% endif %}
+        {% if tab == "overview" or tab == "emotion" %}
+            {% include "staff/study_plan_emotion.html" %}
+        {% endif %}
+        {% if tab == "overview" or tab == "questions" %}
+            {% include "staff/study_plan_questions.html" %}
         {% endif %}
     </div>
 {% endblock %}

@@ -5,9 +5,11 @@ from django.test import Client, TestCase
 from django.urls import reverse
 
 from core.models import TelegramAccount
-from my_study.models import AssessmentResult, Course, CourseSelection, School, Subject, SubjectPreparation
+from my_study.models import AssessmentResult, Course, CourseSelection, School, Subject, PreparationDirection, CourseProgress
 from review_by_tutor.models import Interview, InterviewResult
-from scholar_form.models import UserInfo
+from scholar_form.models import StaffNote, UserInfo
+from surveys_builder.models import QuestionBlock, QuestionsBuilder, SurveyAnswer, SurveyAssignment, SurveyResponse, SurveysBuilder
+from surveys_builder.selectors import filter_students, preparation_subjects
 
 
 class StaffScholarStudyPlanTests(TestCase):
@@ -119,7 +121,7 @@ class StaffScholarStudyPlanTests(TestCase):
         self.assertContains(response, "Нет доступных предметов для добавления.")
         self.assertContains(self.client.get(self.url), "Химия")
         self.assertCountEqual(profile.planned_exams.all(), [physics, chemistry])
-        self.assertFalse(SubjectPreparation.objects.exists())
+        self.assertFalse(PreparationDirection.objects.exists())
 
     def test_add_subject_requires_staff_post_csrf_and_an_available_catalog_subject(self):
         subject = Subject.objects.create(name="Физика", slug="physics")
@@ -161,18 +163,20 @@ class StaffScholarStudyPlanTests(TestCase):
         response = self.client.get(subjects_url)
         self.assertContains(response, "Физика")
         self.assertContains(response, "Онлайн-школа · Математика ЕГЭ")
-        self.assertContains(response, '<option value="" selected disabled>Не указан</option>', html=True)
-        self.assertContains(response, '<option value="courses" selected>На курсах</option>', html=True)
-        self.assertFalse(SubjectPreparation.objects.exists())
+        self.assertFalse(PreparationDirection.objects.exists())
 
-        for subject, method in ((physics, "not_started"), (math, "independent"), (math, "not_started")):
-            with self.subTest(subject=subject, method=method):
-                url = reverse("staff_scholar_update_preparation", args=[self.scholar.pk, subject.pk])
-                response = self.client.post(url, {"method": method, "tab": "subjects"})
-                self.assertRedirects(response, f"{subjects_url}#study-plan-subjects")
-                self.assertEqual(SubjectPreparation.objects.get(user=self.scholar, subject=subject).method, method)
+        update = reverse("staff_scholar_update_preparation", args=[self.scholar.pk, physics.pk])
+        response = self.client.post(update, {"with_tutor_or_school": "on", "tab": "subjects"})
+        self.assertRedirects(response, f"{subjects_url}#study-plan-subjects")
+        self.assertTrue(PreparationDirection.objects.get(user=self.scholar, subject=physics).with_tutor_or_school)
+        self.assertEqual(preparation_subjects([self.scholar.pk])[self.scholar.pk], sorted([math.pk, physics.pk]))
+        users = get_user_model().objects.filter(pk=self.scholar.pk)
+        self.assertTrue(filter_students(users, {"preparation_methods": ["with_tutor_or_school"]}).exists())
 
-        self.assertContains(self.client.get(self.url), '<option value="not_started" selected>Не начал</option>', count=2)
+        update = reverse("staff_scholar_update_preparation", args=[self.scholar.pk, math.pk])
+        response = self.client.post(update, {"not_started": "on"}, follow=True)
+        self.assertContains(response, "нельзя сочетать с курсом")
+        self.assertFalse(PreparationDirection.objects.filter(user=self.scholar, subject=math).exists())
         self.assertTrue(CourseSelection.objects.filter(pk=selection.pk).exists())
 
     def test_preparation_update_validates_account_subject_and_method(self):
@@ -185,18 +189,18 @@ class StaffScholarStudyPlanTests(TestCase):
 
         self.client.force_login(self.scholar)
         self.assertEqual(self.client.post(own_url, {"method": "courses"}).status_code, 302)
-        self.assertFalse(SubjectPreparation.objects.exists())
+        self.assertFalse(PreparationDirection.objects.exists())
 
         self.client.force_login(self.staff)
         self.assertEqual(self.client.get(own_url).status_code, 405)
         self.assertEqual(self.client.post(other_url, {"method": "courses"}).status_code, 404)
-        response = self.client.post(own_url, {"method": "unknown"}, follow=True)
-        self.assertContains(response, "Выберите допустимый способ подготовки.")
+        response = self.client.post(own_url, {"not_started": "on", "independently": "on"}, follow=True)
+        self.assertContains(response, "нельзя сочетать с курсом")
 
         csrf_client = Client(enforce_csrf_checks=True)
         csrf_client.force_login(self.staff)
         self.assertEqual(csrf_client.post(own_url, {"method": "courses"}).status_code, 403)
-        self.assertFalse(SubjectPreparation.objects.exists())
+        self.assertFalse(PreparationDirection.objects.exists())
 
     def test_chart_uses_only_scholars_dated_mock_results_with_scores(self):
         physics = Subject.objects.create(name="Физика", slug="physics")
@@ -241,3 +245,43 @@ class StaffScholarStudyPlanTests(TestCase):
         self.assertContains(response, "Баллы, указанные на собеседовании")
         self.assertContains(response, '<dd class="mb-0">77</dd>', html=True)
         self.assertNotContains(response, "<svg")
+
+    def test_completed_surveys_and_emotion_follow_profile_visibility(self):
+        survey = SurveysBuilder.objects.create(title="Отчёт за декабрь")
+        block = QuestionBlock.objects.create(survey=survey, title="Эмоциональное состояние")
+        question = QuestionsBuilder.objects.create(survey=survey, block=block, title="Как дела?")
+        assignment = SurveyAssignment.objects.create(survey=survey, user=self.scholar)
+        response = SurveyResponse.objects.create(assignment=assignment, status=SurveyResponse.Status.SUBMITTED)
+        SurveyAnswer.objects.create(response=response, question=question, value="Нужна поддержка")
+        self.client.force_login(self.staff)
+        self.assertContains(self.client.get(self.url), survey.title)
+        self.assertContains(self.client.get(f"{self.url}?tab=emotion"), "Нужна поддержка")
+        update = reverse("staff_scholar_study_plan_update", args=[self.scholar.pk, "surveys"])
+        self.assertRedirects(self.client.post(update, {"response_id": response.pk, "visibility": "hide"}),
+                             f"{self.url}?tab=surveys")
+        self.assertContains(self.client.get(f"{self.url}?tab=surveys"), "Скрыт в профиле")
+        self.assertNotContains(self.client.get(self.url), survey.title)
+        self.assertNotContains(self.client.get(f"{self.url}?tab=emotion"), "Нужна поддержка")
+        self.client.post(update, {"response_id": response.pk, "visibility": "show"})
+        self.assertContains(self.client.get(f"{self.url}?tab=emotion"), "Нужна поддержка")
+
+    def test_record_progress_and_staff_notes(self):
+        self.client.force_login(self.staff)
+        update = lambda section: reverse("staff_scholar_study_plan_update", args=[self.scholar.pk, section])
+        subject = Subject.objects.create(name="Физика", slug="physics")
+        school = School.objects.create(name="Школа")
+        course = Course.objects.create(subject=subject, school=school, title="Физика ЕГЭ")
+        form_data = {"course": course.pk, "period": "Декабрь", "webinars": 3, "homework": 4, "accuracy": 85}
+        self.client.post(update("subjects"), form_data)
+        self.assertFalse(CourseProgress.objects.exists())
+        CourseSelection.objects.create(user=self.scholar, course=course)
+        self.client.post(update("subjects"), {**form_data, "accuracy": 101})
+        self.assertFalse(CourseProgress.objects.exists())
+        self.client.post(update("subjects"), form_data)
+        self.assertContains(self.client.get(f"{self.url}?tab=subjects"), "Декабрь")
+        for section, text, kind in (("questions", "Вопрос о курсе", StaffNote.Kind.STUDENT_QUESTION),
+                                    ("emotion", "Обсудили усталость", StaffNote.Kind.WELLBEING)):
+            self.client.post(update(section), {"kind": kind, "responsible": self.staff.pk, "text": text})
+            self.assertContains(self.client.get(f"{self.url}?tab={section}"), text)
+            self.assertTrue(StaffNote.objects.filter(target_user=self.scholar, author=self.staff,
+                                                     responsible=self.staff, kind=kind, text=text).exists())

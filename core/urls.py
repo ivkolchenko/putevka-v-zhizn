@@ -8,6 +8,7 @@ from .views_staff import (
     staff_scholar_action,
     staff_scholar_add_study_plan_subject,
     staff_scholar_study_plan,
+    staff_scholar_study_plan_update,
     staff_scholar_update_preparation,
 )
 
@@ -76,6 +77,8 @@ urlpatterns = [
         staff_scholar_update_preparation,
         name="staff_scholar_update_preparation",
     ),
+
+    path("staff/scholars/<int:user_id>/study-plan/update/<str:section>/", staff_scholar_study_plan_update, name="staff_scholar_study_plan_update"),
 
     path("feedback/", views.feedback_view, name="feedback"),
 ]

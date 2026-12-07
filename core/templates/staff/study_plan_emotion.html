@@ -1,0 +1,18 @@
+<section class="card mb-4">
+    <div class="card-body">
+        <h2 class="h5">Эмоциональное состояние</h2>
+        <h3 class="h6">Ответы из опросов</h3>
+        {% for answer, value in wellbeing_answers %}
+            <article class="border-top py-2">
+                <div class="small text-body-secondary">{{ answer.response.assignment.survey.title }} · {{ answer.response.submitted_at|date:"d.m.Y" }} · {{ answer.question.block.title }}</div>
+                <div class="fw-semibold">{{ answer.question.title }}</div>
+                {{ value|default_if_none:"—"|linebreaksbr }}
+            </article>
+        {% empty %}
+            <p class="text-body-secondary">Ответов пока нет.</p>
+        {% endfor %}
+        <h3 class="h6 mt-3">Комментарии сотрудников</h3>
+        {% include "staff/study_plan_notes.html" with notes=wellbeing_notes section="emotion" %}
+        {% if tab == "overview" %}<a href="?tab=emotion">Вся история и комментарии</a>{% endif %}
+    </div>
+</section>

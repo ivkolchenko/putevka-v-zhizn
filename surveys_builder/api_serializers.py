@@ -17,6 +17,7 @@ def question_data(question, *, staff=True):
     }
     if staff:
         data['visibility_filters'] = question.visibility_filters
+        data['show_in_wellbeing'] = question.show_in_wellbeing
     return data
 
 

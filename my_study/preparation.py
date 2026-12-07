@@ -20,6 +20,14 @@ def preparation_rows(user, *, visible_selections=None):
         direction.subject_id: {"subject": direction.subject, "direction": direction, "selections": [], "has_courses": False}
         for direction in PreparationDirection.objects.filter(user=user, subject__is_olympiad=False).select_related("subject")
     }
+    from scholar_form.models import UserInfo
+
+    profile = UserInfo.objects.filter(user=user).first()
+    if profile:
+        for subject in profile.planned_exams.filter(is_olympiad=False):
+            by_subject.setdefault(subject.pk, {
+                "subject": subject, "direction": None, "selections": [], "has_courses": False,
+            })
     for selection in selections:
         row = by_subject.setdefault(selection.course.subject_id, {
             "subject": selection.course.subject, "direction": None, "selections": [], "has_courses": False,

@@ -130,11 +130,16 @@ def resolve_audience(data):
 
 
 def preparation_subjects(user_ids):
+    from scholar_form.models import UserInfo
+
     """The same direction/course union as my_study.preparation.preparation_rows, in bulk."""
     result = {pk: set() for pk in user_ids}
     directions = PreparationDirection.objects.filter(user_id__in=result, subject__is_olympiad=False)
     courses = CourseSelection.objects.filter(user_id__in=result, course__subject__is_olympiad=False)
-    for records in (directions.values_list('user_id', 'subject_id'), courses.values_list('user_id', 'course__subject_id')):
+    exams = UserInfo.objects.filter(user_id__in=result, planned_exams__is_olympiad=False)
+    for records in (directions.values_list('user_id', 'subject_id'),
+                    courses.values_list('user_id', 'course__subject_id'),
+                    exams.values_list('user_id', 'planned_exams')):
         for user_id, subject_id in records:
             result[user_id].add(subject_id)
     return {pk: sorted(ids) for pk, ids in result.items()}

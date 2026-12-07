@@ -72,7 +72,7 @@ class QuestionsBuilderForm(forms.ModelForm):
 
     class Meta:
         model = QuestionsBuilder
-        fields = ['block', 'title', 'description', 'answer_type', 'required', 'options_text', 'show_if_option']
+        fields = ['block', 'title', 'description', 'answer_type', 'required', 'options_text', 'show_if_option', 'show_in_wellbeing']
 
     def __init__(self, *args, survey=None, **kwargs):
         super().__init__(*args, **kwargs)

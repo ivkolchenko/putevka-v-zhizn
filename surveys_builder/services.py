@@ -310,6 +310,7 @@ def question_action(pk, question_pk, actor, action, revision):
             raise ValidationError('Допускается не более 100 вопросов.')
         copy = QuestionsBuilder.objects.create(survey=survey, block=question.block, title=question.title,
             description=question.description, answer_type=question.answer_type, required=question.required,
+            show_in_wellbeing=question.show_in_wellbeing,
             visibility_filters=question.visibility_filters, show_if_option=question.show_if_option)
         QuestionOptions.objects.bulk_create([QuestionOptions(question=copy, text=o.text, position=o.position) for o in question.options.all()])
         items.insert(index + 1, {'type': 'question', 'question': copy, 'id': copy.pk})
@@ -634,6 +635,7 @@ def clone_block(source, target, position, option_mapping=None):
     for question in source.questions.prefetch_related('options'):
         copy = QuestionsBuilder.objects.create(survey=target, block=block, title=question.title,
             description=question.description, answer_type=question.answer_type, required=question.required,
+            show_in_wellbeing=question.show_in_wellbeing,
             position=question.position, block_position=question.block_position, visibility_filters=question.visibility_filters)
         copies.append((question, copy))
         for option in question.options.all():

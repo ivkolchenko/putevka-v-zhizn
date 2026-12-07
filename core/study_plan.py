@@ -4,7 +4,7 @@ from math import isfinite
 
 from django.db.models import Q
 
-from my_study.models import AssessmentResult, CourseSelection, Subject, SubjectPreparation
+from my_study.models import AssessmentResult, CourseSelection, PreparationDirection, Subject
 from review_by_tutor.models import InterviewResult
 
 
@@ -20,15 +20,15 @@ INTERVIEW_MOCK_FIELDS = (
 
 
 def study_plan_subjects(profile):
-    return Subject.objects.filter(
+    return Subject.objects.filter(is_olympiad=False).filter(
         Q(pk__in=profile.planned_exams.values("pk"))
         | Q(pk__in=CourseSelection.objects.filter(user_id=profile.user_id).values("course__subject_id"))
-        | Q(pk__in=SubjectPreparation.objects.filter(user_id=profile.user_id).values("subject_id"))
+        | Q(pk__in=PreparationDirection.objects.filter(user_id=profile.user_id).values("subject_id"))
     )
 
 
 def available_study_plan_subjects(profile):
-    return Subject.objects.exclude(pk__in=study_plan_subjects(profile).values("pk"))
+    return Subject.objects.filter(is_olympiad=False).exclude(pk__in=study_plan_subjects(profile).values("pk"))
 
 
 def subject_preparation_rows(profile):
@@ -39,16 +39,17 @@ def subject_preparation_rows(profile):
     for selection in course_selections:
         courses_by_subject[selection.course.subject_id].append(selection.course)
 
-    saved_methods = dict(
-        SubjectPreparation.objects.filter(user_id=profile.user_id).values_list("subject_id", "method")
-    )
+    directions = {row.subject_id: row for row in PreparationDirection.objects.filter(user_id=profile.user_id)}
     rows = []
     for subject in study_plan_subjects(profile):
         courses = courses_by_subject[subject.pk]
+        direction = directions.get(subject.pk)
         rows.append({
             "subject": subject,
             "courses": courses,
-            "method": saved_methods.get(subject.pk, SubjectPreparation.Method.COURSES if courses else ""),
+            "independently": direction and direction.independently,
+            "with_tutor_or_school": direction and direction.with_tutor_or_school,
+            "not_started": direction and direction.not_started and not courses,
         })
     return rows
 

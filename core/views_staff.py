@@ -3,7 +3,8 @@ from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth import get_user_model
 from django.core.paginator import Paginator
-from django.http import HttpResponseForbidden
+from django.db.models import Q
+from django.http import Http404, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.decorators import method_decorator
@@ -13,6 +14,8 @@ from django.views.generic import TemplateView
 
 from config import BASE_URL
 from core.forms_staff import (
+    CourseProgressForm,
+    StudyPlanNoteForm,
     SendNotificationForm,
     SetVideoScoreForm,
     StudyPlanAddSubjectForm,
@@ -29,7 +32,9 @@ from core.study_plan import (
     subject_preparation_rows,
 )
 from documents.models import Document
-from my_study.models import SubjectPreparation
+from my_study.models import CourseProgress, CourseSelection, PreparationDirection
+from surveys_builder.models import SurveyAnswer, SurveyResponse
+from surveys_builder.services import answer_display
 from review_by_tutor.forms import StatusChangeForm, ProfileChangeForm, SelectionStepUpdateForm
 from scholar_form.models import UserInfo, StaffNote
 
@@ -172,7 +177,7 @@ def staff_scholar_study_plan(request, user_id):
     telegram_account = getattr(user_obj, "telegram_account", None)
     telegram_username = (telegram_account.username or "").strip() if telegram_account else ""
     tab = request.GET.get("tab")
-    if tab not in ("subjects", "mocks"):
+    if tab not in ("subjects", "mocks", "surveys", "emotion", "questions"):
         tab = "overview"
 
     context = {
@@ -184,19 +189,51 @@ def staff_scholar_study_plan(request, user_id):
         "telegram_username": telegram_username,
         "tab": tab,
     }
-    if tab != "mocks":
+    if tab in ("overview", "subjects"):
         context["subject_rows"] = subject_preparation_rows(profile)
-        context["preparation_methods"] = SubjectPreparation.Method.choices
     if tab == "subjects":
         available_subjects = available_study_plan_subjects(profile)
         if available_subjects.exists():
             context["add_subject_form"] = StudyPlanAddSubjectForm(available_subjects=available_subjects)
-    if tab != "subjects":
+        context["progress_rows"] = CourseProgress.objects.filter(user_id=user_id).select_related("course__school")
+        progress_form = CourseProgressForm(user_id=user_id)
+        if progress_form.fields["course"].queryset.exists():
+            context["progress_form"] = progress_form
+    if tab in ("overview", "mocks"):
         results = assessment_mock_results(user_id)
         context["mock_results"] = results
         context["mock_chart"] = mock_progress_chart(results)
         context["interview_mock_results"] = interview_mock_results(user_id)
 
+    if tab in ("overview", "surveys", "emotion"):
+        responses = SurveyResponse.objects.filter(
+            assignment__user_id=user_id, status=SurveyResponse.Status.SUBMITTED,
+        ).select_related("assignment__survey").order_by("-submitted_at", "-pk")
+        visible = responses.filter(assignment__hidden_in_study_plan=False)
+        if tab in ("overview", "surveys"):
+            context["completed_surveys"] = visible[:3] if tab == "overview" else responses
+        if tab in ("overview", "emotion"):
+            answers = SurveyAnswer.objects.filter(response__in=visible).filter(
+                Q(question__show_in_wellbeing=True)
+                | Q(question__block__title__iexact="Эмоциональное состояние")
+                | Q(question__block__repeat_source__title__iexact="Эмоциональное состояние")
+            ).select_related("response__assignment__survey", "question__block").prefetch_related(
+                "question__options",
+            ).order_by("-response__submitted_at", "response_id", "question__position", "pk")
+            context["wellbeing_answers"] = [
+                (answer, answer_display(answer.question, answer.value))
+                for answer in (answers[:3] if tab == "overview" else answers)
+            ]
+    if tab in ("overview", "emotion", "questions"):
+        notes = StaffNote.objects.filter(target_user_id=user_id).select_related("author", "responsible")
+        wellbeing_notes = notes.filter(kind=StaffNote.Kind.WELLBEING)
+        other_notes = notes.exclude(kind=StaffNote.Kind.WELLBEING)
+        if tab in ("overview", "emotion"):
+            context["wellbeing_notes"] = wellbeing_notes[:3] if tab == "overview" else wellbeing_notes
+        if tab in ("overview", "questions"):
+            context["study_notes"] = other_notes[:3] if tab == "overview" else other_notes
+        if tab in ("emotion", "questions"):
+            context["note_form"] = StudyPlanNoteForm(wellbeing=tab == "emotion", initial={"responsible": request.user})
     return render(request, "staff/scholar_study_plan.html", context)
 
 
@@ -223,21 +260,60 @@ def staff_scholar_add_study_plan_subject(request, user_id):
 def staff_scholar_update_preparation(request, user_id, subject_id):
     profile = get_object_or_404(UserInfo, user_id=user_id, status="SCHOLAR")
     subject = get_object_or_404(study_plan_subjects(profile), pk=subject_id)
-    form = SubjectPreparationForm(request.POST)
+    has_courses = CourseSelection.objects.filter(user_id=user_id, course__subject=subject).exists()
+    form = SubjectPreparationForm(request.POST, has_courses=has_courses)
     if form.is_valid():
-        SubjectPreparation.objects.update_or_create(
-            user_id=profile.user_id,
-            subject=subject,
-            defaults={"method": form.cleaned_data["method"]},
+        PreparationDirection.objects.update_or_create(
+            user_id=user_id, subject=subject, defaults=form.cleaned_data,
         )
         messages.success(request, f"Способ подготовки по предмету «{subject.name}» сохранён.")
     else:
-        messages.warning(request, "Выберите допустимый способ подготовки.")
+        messages.warning(request, "«Ещё не начал» нельзя сочетать с курсом или другим способом подготовки.")
 
     url = reverse("staff_scholar_study_plan", args=[user_id])
     if request.POST.get("tab") == "subjects":
         url += "?tab=subjects"
     return redirect(f"{url}#study-plan-subjects")
+
+
+@staff_member_required
+@require_POST
+def staff_scholar_study_plan_update(request, user_id, section):
+    get_object_or_404(UserInfo, user_id=user_id, status="SCHOLAR")
+    if section == "surveys":
+        response_id = request.POST.get("response_id", "")
+        visibility = request.POST.get("visibility")
+        if not response_id.isascii() or not response_id.isdecimal() or len(response_id) > 19 or visibility not in ("show", "hide"):
+            raise Http404
+        response = get_object_or_404(
+            SurveyResponse.objects.select_related("assignment"), pk=response_id,
+            assignment__user_id=user_id, status=SurveyResponse.Status.SUBMITTED,
+        )
+        assignment = response.assignment
+        assignment.hidden_in_study_plan = visibility == "hide"
+        assignment.save(update_fields=["hidden_in_study_plan"])
+        messages.success(request, "Показ опроса в профиле обновлён.")
+    elif section == "subjects":
+        form = CourseProgressForm(request.POST, user_id=user_id)
+        if form.is_valid():
+            record = form.save(commit=False)
+            record.user_id = user_id
+            record.save()
+            messages.success(request, "Успеваемость добавлена.")
+        else:
+            messages.error(request, form.errors.as_text())
+    elif section in ("emotion", "questions"):
+        form = StudyPlanNoteForm(request.POST, wellbeing=section == "emotion")
+        if form.is_valid():
+            note = form.save(commit=False)
+            note.target_user_id, note.author = user_id, request.user
+            note.save()
+            messages.success(request, "Запись добавлена.")
+        else:
+            messages.error(request, form.errors.as_text())
+    else:
+        raise Http404
+    return redirect(f"{reverse('staff_scholar_study_plan', args=[user_id])}?tab={section}")
 
 
 @staff_member_required

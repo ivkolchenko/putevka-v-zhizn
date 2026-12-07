@@ -1,0 +1,29 @@
+<section class="card mb-4">
+    <div class="card-body">
+        <h2 class="h5">Пройденные опросы</h2>
+        {% for response in completed_surveys %}
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 border-top">
+                <div>
+                    <a href="{% url 'surveys_builder:response_detail' response.assignment.survey_id response.pk %}">
+                        {{ response.assignment.survey.title }}
+                    </a>
+                    <div class="small text-body-secondary">{{ response.submitted_at|date:"d.m.Y H:i" }}{% if response.assignment.hidden_in_study_plan %} · Скрыт в профиле{% endif %}</div>
+                </div>
+                {% if tab == "surveys" %}
+                    <form method="post" action="{% url 'staff_scholar_study_plan_update' user_obj.pk 'surveys' %}">
+                        {% csrf_token %}
+                        <input type="hidden" name="response_id" value="{{ response.pk }}">
+                        {% if response.assignment.hidden_in_study_plan %}
+                            <button class="btn btn-sm btn-outline-primary" name="visibility" value="show">Показать в профиле</button>
+                        {% else %}
+                            <button class="btn btn-sm btn-outline-secondary" name="visibility" value="hide">Скрыть из профиля</button>
+                        {% endif %}
+                    </form>
+                {% endif %}
+            </div>
+        {% empty %}
+            <p class="text-body-secondary">Нет опросов для показа.</p>
+        {% endfor %}
+        {% if tab == "overview" %}<a href="?tab=surveys">Все опросы и настройки показа</a>{% endif %}
+    </div>
+</section>

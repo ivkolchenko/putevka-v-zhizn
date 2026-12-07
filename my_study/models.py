@@ -80,6 +80,8 @@ class CourseSelection(models.Model):
 
 
 class SubjectPreparation(models.Model):
+    """Legacy study-plan records retained for historical data and rollback."""
+
     class Method(models.TextChoices):
         INDEPENDENT = "independent", "Самостоятельно"
         COURSES = "courses", "На курсах"
@@ -236,3 +238,19 @@ class PreparationDirection(models.Model):
     @property
     def has_answer(self):
         return self.not_started or self.independently or self.with_tutor_or_school
+
+
+class CourseProgress(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="course_progress")
+    course = models.ForeignKey(Course, on_delete=models.PROTECT, related_name="progress_records")
+    period = models.CharField("Период", max_length=80)
+    webinars = models.PositiveIntegerField("Вебинаров просмотрено")
+    homework = models.PositiveIntegerField("Домашних заданий выполнено")
+    accuracy = models.DecimalField("Верных ответов, %", max_digits=5, decimal_places=2)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-pk"]
+        constraints = [
+            models.CheckConstraint(**{("condition" if VERSION >= (5, 1) else "check"): models.Q(accuracy__gte=0, accuracy__lte=100)}, name="course_progress_accuracy_range"),
+        ]

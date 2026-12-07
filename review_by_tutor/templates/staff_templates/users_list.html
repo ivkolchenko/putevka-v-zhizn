@@ -411,7 +411,7 @@
 
                                 <td class="text-break">
                                     <div class="fw-semibold">
-                                        <a href="{% url 'staff_scholar_dossier' u.id %}"
+                                        <a href="{% if u.user_info.status == 'SCHOLAR' %}{% url 'staff_scholar_study_plan' u.id %}{% else %}{% url 'staff_scholar_dossier' u.id %}{% endif %}"
                                            class="link-dark text-decoration-none">
                                             {% if u.last_name or u.first_name %}
                                                 {{ u.last_name }} {{ u.first_name }}

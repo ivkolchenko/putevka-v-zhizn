@@ -107,6 +107,7 @@ class QuestionsBuilder(models.Model):
     survey = models.ForeignKey(SurveysBuilder, on_delete=models.CASCADE, related_name='questions', verbose_name='Опросник')
     block = models.ForeignKey(QuestionBlock, on_delete=models.CASCADE,
                               related_name='questions', verbose_name='Блок')
+    show_in_wellbeing = models.BooleanField('Показывать ответ в разделе «Эмоциональное состояние»', default=False)
     title = models.CharField('Текст вопроса', max_length=500)
     description = models.CharField('Подсказка', max_length=1000, blank=True)
     answer_type = models.CharField('Тип ответа', max_length=20, choices=AnswerType.choices, default=AnswerType.SHORT_TEXT)
@@ -161,6 +162,8 @@ class QuestionOptions(models.Model):
 
 class SurveyAssignment(models.Model):
     """Получатели фиксируются при публикации и больше не зависят от фильтров."""
+
+    hidden_in_study_plan = models.BooleanField(default=False)
     survey = models.ForeignKey(SurveysBuilder, on_delete=models.PROTECT, related_name='assignments')
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
                              related_name='survey_assignments')

@@ -254,12 +254,14 @@ def question_input(data, question=None):
     text_fields(data, ('title', 'description', 'answer_type'))
     if 'required' in data and type(data['required']) is not bool:
         raise ApiError('invalid_type', 'required: ожидается boolean.')
+    if 'show_in_wellbeing' in data and type(data['show_in_wellbeing']) is not bool:
+        raise ApiError('invalid_type', 'show_in_wellbeing: ожидается boolean.')
     options = data.get('options', [o.text for o in question.options.all()] if question else [])
     if (not isinstance(options, list) or len(options) > 50
             or any(not isinstance(o, str) or not o.strip() or len(o) > 200 or '\n' in o or '\r' in o for o in options)):
         raise ApiError('invalid_options', 'options: до 50 непустых строк, каждая до 200 символов без переноса строки.')
     values = {name: data.get(name, getattr(question, name) if question else default)
-              for name, default in [('title', ''), ('description', ''), ('answer_type', 'short_text'), ('required', False)]}
+              for name, default in [('title', ''), ('description', ''), ('answer_type', 'short_text'), ('required', False), ('show_in_wellbeing', False)]}
     option_id = data.get('show_if_option_id', question.show_if_option_id if question else None)
     if option_id is not None and (type(option_id) is not int or option_id < 1):
         raise ApiError('invalid_type', 'show_if_option_id: ожидается ID варианта ответа или null.')
@@ -282,7 +284,7 @@ def block_condition_input(data, block=None):
     return option_id
 
 
-QUESTION_FIELDS = ('title', 'description', 'answer_type', 'required', 'options', 'block_id', 'visibility_filters', 'show_if_option_id', 'revision')
+QUESTION_FIELDS = ('title', 'description', 'answer_type', 'required', 'show_in_wellbeing', 'options', 'block_id', 'visibility_filters', 'show_if_option_id', 'revision')
 
 
 @endpoint('GET', 'POST')

@@ -1,0 +1,26 @@
+<section class="card mb-4">
+    <div class="card-body">
+        <h2 class="h5">Успеваемость на курсах</h2>
+        {% if progress_rows %}
+            <div class="table-responsive">
+                <table class="table">
+                    <thead><tr><th scope="col">Курс</th><th scope="col">Период</th><th scope="col">Вебинары</th><th scope="col">Выполненные ДЗ</th><th scope="col">Верных ответов</th></tr></thead>
+                    <tbody>
+                        {% for record in progress_rows %}
+                            <tr><td>{{ record.course }}</td><td>{{ record.period }}</td><td>{{ record.webinars }}</td><td>{{ record.homework }}</td><td>{{ record.accuracy }}%</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <p class="text-body-secondary">Записей об успеваемости пока нет.</p>
+        {% endif %}
+        {% if progress_form %}
+            <form method="post" action="{% url 'staff_scholar_study_plan_update' user_obj.pk 'subjects' %}">
+                {% csrf_token %}
+                {{ progress_form.as_p }}
+                <button class="btn btn-primary" type="submit">Добавить успеваемость</button>
+            </form>
+        {% endif %}
+    </div>
+</section>

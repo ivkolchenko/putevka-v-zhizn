@@ -22,15 +22,11 @@
             <aside class="col-12 col-lg-3 col-xl-2">
                 <div class="p-3">
                     {% block sidebar %}
-                        <a href="{% url 'staff_users_list' %}" class="btn btn-outline-secondary w-100 mb-3">
+                        <a href="{% url 'staff_users_list' %}" data-staff-users-return class="btn btn-outline-secondary w-100 mb-3">
                             К списку
                         </a>
                         {% include 'staff_templates/_sidebar.html' %}
                     {% endblock %}
-                    <a href="{% url 'staff_users_list' %}" data-staff-users-return class="btn btn-outline-secondary w-100 mb-3">
-                        К списку
-                    </a>
-                    {% include 'staff_templates/_sidebar.html' %}
                 </div>
             </aside>
         {% endif %}

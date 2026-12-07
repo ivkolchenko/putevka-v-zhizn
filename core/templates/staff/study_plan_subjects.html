@@ -2,12 +2,11 @@
          style="scroll-margin-top: 5rem;">
     <div class="card-body p-3 p-md-4">
         <h2 class="h5 mb-3" id="study-plan-subjects-title">Предметы ЕГЭ</h2>
-        {% include "core/_messages.html" %}
         {% for row in subject_rows %}
             <div class="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-2 py-3 border-top">
                 <div>
                     <h3 class="h6 mb-0">{{ row.subject.name }}</h3>
-                    {% if row.method == "courses" %}
+                    {% if row.courses %}
                         <div class="small text-body-secondary mt-1">
                             {% for course in row.courses %}
                                 <div>{{ course.school.name }} · {{ course.title }}</div>
@@ -21,17 +20,14 @@
                       method="post" class="d-flex flex-wrap flex-sm-nowrap gap-2">
                     {% csrf_token %}
                     <input type="hidden" name="tab" value="{{ tab }}">
-                    <label class="visually-hidden" for="method-{{ row.subject.id }}">
-                        Способ подготовки по предмету «{{ row.subject.name }}»
-                    </label>
-                    <select class="form-select form-select-sm" id="method-{{ row.subject.id }}" name="method" required>
-                        {% if not row.method %}
-                            <option value="" selected disabled>Не указан</option>
+                    <fieldset>
+                        <legend class="visually-hidden">Способ подготовки по предмету «{{ row.subject.name }}»</legend>
+                        <label class="d-block"><input type="checkbox" name="independently"{% if row.independently %} checked{% endif %}> Самостоятельно</label>
+                        <label class="d-block"><input type="checkbox" name="with_tutor_or_school"{% if row.with_tutor_or_school %} checked{% endif %}> С репетитором / в школе</label>
+                        {% if not row.courses %}
+                            <label class="d-block"><input type="checkbox" name="not_started"{% if row.not_started %} checked{% endif %}> Ещё не начал</label>
                         {% endif %}
-                        {% for value, label in preparation_methods %}
-                            <option value="{{ value }}"{% if value == row.method %} selected{% endif %}>{{ label }}</option>
-                        {% endfor %}
-                    </select>
+                    </fieldset>
                     <button class="btn btn-sm btn-outline-primary" type="submit"
                             aria-label="Сохранить способ подготовки по предмету «{{ row.subject.name }}»">Сохранить</button>
                 </form>
@@ -64,3 +60,7 @@
         {% endif %}
     </div>
 </section>
+
+{% if tab == "subjects" %}
+    {% include "staff/study_plan_progress.html" %}
+{% endif %}
