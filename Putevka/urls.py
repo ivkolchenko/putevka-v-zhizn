@@ -20,6 +20,8 @@ from django.contrib import admin
 from django.urls import path, include
 
 import core.views
+from core import health_views
+from Putevka.http_metrics import metrics
 
 handler400 = "core.error_views.bad_request"
 handler403 = "core.error_views.permission_denied"
@@ -27,6 +29,9 @@ handler404 = "core.error_views.page_not_found"
 handler500 = "core.error_views.server_error"
 
 urlpatterns = [
+                  path('healthz', health_views.healthz, name='healthz'),
+                  path('readyz', health_views.readyz, name='readyz'),
+                  path('metrics', metrics, name='metrics'),
                   path('admin/send-notification-to-users/', core.views.send_notification_to_users,
                        name='send_notification_to_users'),
                   path('admin/', admin.site.urls),

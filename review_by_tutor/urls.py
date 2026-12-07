@@ -20,6 +20,18 @@ urlpatterns = [
         name="staff_family_income",
     ),
     path("study/<int:user_id>/", views.staff_study_detail, name="staff_study_detail"),
+    path("study/<int:user_id>/courses/add/", views.staff_course_selection, name="staff_course_selection_add"),
+    path(
+        "study/<int:user_id>/courses/<int:selection_id>/edit/",
+        views.staff_course_selection,
+        name="staff_course_selection_edit",
+    ),
+    path(
+        "study/<int:user_id>/courses/<int:selection_id>/remove/",
+        views.staff_course_selection,
+        {"remove": True},
+        name="staff_course_selection_remove",
+    ),
     path("interview/<int:user_id>/", views.interview_detail, name="interview_detail"),
     path("interview/<int:user_id>/video-stream/", views.interview_video_stream, name="interview_video_stream"),
     path("notes/<int:user_id>/", views.staff_notes_by_user, name="staff_notes"),

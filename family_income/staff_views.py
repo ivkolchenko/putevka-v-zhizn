@@ -109,6 +109,9 @@ def _render_page(
             "unapproved_documents_count": case.family_income_documents.exclude(
                 review_status=FamilyIncomeDocument.ReviewStatus.APPROVED,
             ).count(),
+            "approval_history": case.audit_events.filter(
+                action__in=("approve_case", "approve_document"),
+            ).select_related("actor"),
         },
         status=status,
     )
@@ -126,9 +129,9 @@ def staff_family_income(request, user_id: int):
         return _render_page(request, user_obj=user_obj, case=case)
 
     form_type = request.POST.get("form_type")
+    # Keep case decisions and individual document reviews in the same lock order.
+    case = FamilyIncomeCase.objects.select_for_update().get(pk=case.pk)
     if form_type == "save_decision":
-        # Serialize updates for a case, including creation of its current result.
-        case = FamilyIncomeCase.objects.select_for_update().get(pk=case.pk)
         form = FamilyIncomeDecisionForm(request.POST, case=case)
         if not form.is_valid():
             return _render_page(request, user_obj=user_obj, case=case, decision_form=form, status=400)
@@ -154,7 +157,6 @@ def staff_family_income(request, user_id: int):
         return redirect("staff_family_income", user_id=user_obj.pk)
 
     if form_type == "reopen_case":
-        case = FamilyIncomeCase.objects.select_for_update().get(pk=case.pk)
         if case.status != FamilyIncomeCase.Status.APPROVED:
             messages.error(request, "Вернуть на проверку можно только подтверждённую карточку.")
             return redirect("staff_family_income", user_id=user_obj.pk)
@@ -190,24 +192,42 @@ def staff_family_income(request, user_id: int):
             status=400,
         )
 
-    if form_type == "approve_case":
+    if form_type in ("approve_case", "approve_case_and_documents"):
         if case.status != FamilyIncomeCase.Status.PENDING_REVIEW:
             messages.error(request, "Подтвердить можно только карточку, которая находится на проверке.")
             return redirect("staff_family_income", user_id=user_obj.pk)
 
-        unapproved_documents_count = case.family_income_documents.exclude(
+        unapproved_documents = case.family_income_documents.exclude(
             review_status=FamilyIncomeDocument.ReviewStatus.APPROVED,
-        ).count()
-        if unapproved_documents_count:
+        )
+        if form_type == "approve_case" and unapproved_documents.exists():
             messages.error(
                 request,
                 "Сначала завершите проверку всех документов: "
-                f"осталось {unapproved_documents_count}.",
+                f"осталось {unapproved_documents.count()}.",
             )
             return redirect("staff_family_income", user_id=user_obj.pk)
 
         approved_at = timezone.now()
+        if form_type == "approve_case_and_documents":
+            documents = list(unapproved_documents.select_for_update().order_by("pk"))
+            confirmed_count = request.POST.get("documents_count")
+            if confirmed_count is not None and confirmed_count != str(len(documents)):
+                messages.warning(request, "Число документов изменилось. Проверьте его и подтвердите действие ещё раз.")
+                return redirect("staff_family_income", user_id=user_obj.pk)
+            for item in documents:
+                previous_review_status = item.review_status
+                item.review_status = FamilyIncomeDocument.ReviewStatus.APPROVED
+                item.save(update_fields=("review_status", "updated_at"))
+                FamilyIncomeAuditEvent.objects.create(
+                    case=case, actor=request.user, action="approve_document",
+                    target_model="FamilyIncomeDocument", target_id=item.pk,
+                    before={"review_status": previous_review_status},
+                    after={"review_status": item.review_status},
+                )
+
         previous_status = case.status
+        previous_approved_at = case.approved_at
         case.status = FamilyIncomeCase.Status.APPROVED
         case.approved_at = approved_at
         case.save(update_fields=("status", "approved_at", "updated_at"))
@@ -217,7 +237,10 @@ def staff_family_income(request, user_id: int):
             action="approve_case",
             target_model="FamilyIncomeCase",
             target_id=case.pk,
-            before={"status": previous_status, "approved_at": None},
+            before={
+                "status": previous_status,
+                "approved_at": previous_approved_at.isoformat() if previous_approved_at else None,
+            },
             after={"status": case.status, "approved_at": approved_at.isoformat()},
         )
         create_family_income_notification(

@@ -6,11 +6,10 @@ import django
 from django.utils.html import escape
 
 import config
+from structured_logging import STRUCTURED
 
-logging.basicConfig(
-    level=logging.INFO,
-    force=True
-)
+if not STRUCTURED:
+    logging.basicConfig(level=logging.INFO, force=True)
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "Putevka.settings")
 django.setup()

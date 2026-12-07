@@ -42,3 +42,4 @@ logs/
 putevka-backup.env
 /.tmp/
 /.media-survey-private/
+/.worker-activity/

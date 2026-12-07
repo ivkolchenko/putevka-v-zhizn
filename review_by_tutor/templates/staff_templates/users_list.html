@@ -1,16 +1,38 @@
 {% extends "staff_templates/base_without_sidebar.html" %}
-{% load form_extras %}
+{% load form_extras static %}
 
 {% block title %}Пользователи — модерация{% endblock %}
+
+{% block extra_head %}
+    <script src="{% static 'js/staff_users_return.js' %}" data-staff-users-list defer></script>
+{% endblock %}
 
 {% block content %}
     <div class="container py-4">
         <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
             <h1 class="mb-0 me-auto">Пользователи</h1>
-            <a href="{% url 'staff_users_export_xlsx' %}?{{ request.GET.urlencode }}"
-               class="btn btn-success">
-                Выгрузить Excel
-            </a>
+
+            {% if perms.scholar_form.export_userpersonaldata %}
+                <form method="get" action="{% url 'staff_users_export_xlsx' %}" class="d-flex flex-wrap align-items-center gap-2">
+                    {% for name, values in request.GET.lists %}
+                        {% if name != 'include_personal_data' %}
+                            {% for value in values %}
+                                <input type="hidden" name="{{ name }}" value="{{ value }}">
+                            {% endfor %}
+                        {% endif %}
+                    {% endfor %}
+                    <label class="form-check mb-0">
+                        <input class="form-check-input" type="checkbox" name="include_personal_data" value="1">
+                        <span class="form-check-label">Добавить принятые персональные данные</span>
+                    </label>
+                    <button type="submit" class="btn btn-success">Выгрузить Excel</button>
+                </form>
+            {% else %}
+                <a href="{% url 'staff_users_export_xlsx' %}?{{ request.GET.urlencode }}"
+                   class="btn btn-success">
+                    Выгрузить Excel
+                </a>
+            {% endif %}
 
             <span class="text-muted small">Всего на странице: {{ page_obj.object_list|length }} · Стр. {{ page_obj.number }} / {{ page_obj.paginator.num_pages }}</span>
         </div>

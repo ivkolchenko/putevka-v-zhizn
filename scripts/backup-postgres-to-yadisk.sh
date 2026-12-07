@@ -5,6 +5,22 @@ set -euo pipefail
 
 umask 077
 
+state_dir="${STATE_DIRECTORY:-/var/lib/putevka-postgres-backup}"
+
+write_state() (
+  local name="$1" value="$2" temporary
+  temporary="$(mktemp "$state_dir/.$name.XXXXXX")"
+  trap 'rm -f -- "$temporary"' EXIT
+  printf '%s\n' "$value" > "$temporary"
+  chmod 0644 "$temporary"
+  mv -fT -- "$temporary" "$state_dir/$name"
+)
+
+if [[ "${1:-}" == --record-result ]]; then
+  write_state last-result "${SERVICE_RESULT:?Missing systemd service result}"
+  exit
+fi
+
 : "${APP_DIR:?Set APP_DIR in /etc/putevka-backup.env}"
 : "${BACKUP_DIR:?Set BACKUP_DIR in /etc/putevka-backup.env}"
 : "${RCLONE_REMOTE:?Set RCLONE_REMOTE in /etc/putevka-backup.env}"
@@ -16,6 +32,7 @@ command -v rclone >/dev/null
 command -v sha256sum >/dev/null
 
 mkdir -p "$BACKUP_DIR"
+install -d -m 0755 -- "$state_dir"
 work_dir="$(mktemp -d "$BACKUP_DIR/.backup.XXXXXX")"
 trap 'rm -rf "$work_dir"' EXIT
 
@@ -47,6 +64,9 @@ rclone copy "$work_dir" "$remote_path" \
   --stats 30s \
   --stats-one-line \
   --log-level INFO
+
+uploaded_at="$(date -u +%s)"
+write_state last-success "$uploaded_at"
 
 # Retention applies only inside the dedicated backup directory on the remote.
 rclone delete "$remote_path" \

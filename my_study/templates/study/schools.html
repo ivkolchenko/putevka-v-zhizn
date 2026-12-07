@@ -1,9 +1,10 @@
 {% extends "study/base_study.html" %}
 {% load widget_tweaks %}
 {% block study_content %}
+{% include "study/preparation.html" %}
 
 <form class="row g-2 mb-3" method="get">
-  <div class="col-md-3">
+  <div class="col-md-2">
     <select class="form-select" name="school">
       <option value="">Все школы</option>
       {% for s in schools %}
@@ -11,9 +12,10 @@
       {% endfor %}
     </select>
   </div>
-  <div class="col-md-3">
+  <div class="col-md-2">
     {{ filter_form.subject|add_class:"form-select" }}
   </div>
+  <div class="col-md-2">{{ filter_form.duration|add_class:"form-select" }}</div>
   <div class="col-md-4">
     {{ filter_form.q|add_class:"form-control" }}
   </div>
@@ -39,7 +41,7 @@
     <div class="card h-100">
       <div class="card-body">
         <h5 class="card-title">{{ c.title }}</h5>
-        <p class="text-muted mb-1">{{ c.school.name }} • {{ c.subject.name }}</p>
+        <p class="text-muted mb-1">{{ c.school.name }} • {{ c.subject.name }}{% if c.duration %} • {{ c.duration.name }}{% endif %}</p>
         <p class="card-text small">{{ c.description|linebreaksbr }}</p>
         <div class="d-flex gap-2">
           {% if c.link %}
@@ -69,7 +71,7 @@
 
 {% if selections %}
 <hr class="my-4">
-<h5 class="mb-3">{% if user.user_info.status == "SCHOLAR" %}Ваши выбранные курсы{% else %}Заявка на курсы{% endif %}</h5>
+<h5 class="mb-3">{% if user.user_info.status == "SCHOLAR" %}Твои выбранные курсы{% else %}Заявка на курсы{% endif %}</h5>
 <div class="list-group">
   {% for sel in selections %}
     <div class="list-group-item">
@@ -78,7 +80,7 @@
       <a class="stretched-link text-decoration-none" href="{% url 'study:select_course' sel.course_id %}">
         <h6 class="mb-1">{{ sel.course.title }}</h6>
       </a>
-      <small class="text-muted">{{ sel.course.school.name }} • {{ sel.course.subject.name }}</small>
+      <small class="text-muted">{{ sel.course.school.name }} • {{ sel.course.subject.name }}{% if sel.course.duration %} • {{ sel.course.duration.name }}{% endif %}</small>
       <p class="mb-1 mt-2">{{ sel.motivation|truncatechars:140 }}</p>
 
       {% if sel.need_tutor %}

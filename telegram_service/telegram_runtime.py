@@ -8,6 +8,14 @@ import telebot
 logger = logging.getLogger(__name__)
 
 
+class UsersBot(telebot.TeleBot):
+    def process_new_updates(self, updates):
+        for update in updates:
+            if update.message is not None:
+                update.message.telegram_update_id = update.update_id
+        return super().process_new_updates(updates)
+
+
 def create_bot(token: str | None, *, parse_mode: str | None = None) -> telebot.TeleBot | None:
     if not token:
         return None
@@ -15,8 +23,9 @@ def create_bot(token: str | None, *, parse_mode: str | None = None) -> telebot.T
 
 
 def build_bots() -> dict[str, telebot.TeleBot]:
+    users_token = os.getenv("TG_TOKEN_USERS")
     bots = {
-        "users": create_bot(os.getenv("TG_TOKEN_USERS"), parse_mode="HTML"),
+        "users": UsersBot(users_token, parse_mode="HTML") if users_token else None,
         "admin": create_bot(os.getenv("TG_TOKEN_ADMIN"), parse_mode="HTML"),
         "mail": create_bot(os.getenv("TG_TOKEN_MAIL"), parse_mode="HTML"),
     }

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm:
-        description: "I understand that this installs and enables the production backup timer"
+        description: "I understand that this installs and enables the production backup timers"
         required: true
         type: boolean
         default: false
@@ -29,6 +29,9 @@ jobs:
     environment: production
 
     steps:
+      - name: Check out backup configuration
+        uses: actions/checkout@v4
+
       - name: Configure SSH
         env:
           DEPLOY_HOST: ${{ vars.PROD_DEPLOY_HOST }}
@@ -57,13 +60,20 @@ jobs:
           set -euo pipefail
           test -n "$DEPLOY_PATH"
           deploy_path_b64="$(printf '%s' "$DEPLOY_PATH" | base64 | tr -d '\n')"
+          backup_files_b64="$(
+            tar -czf - scripts/postgres-backup-parts.py deploy/backups/putevka-postgres-backup*.{service,timer} |
+              base64 | tr -d '\n'
+          )"
 
           ssh -i ~/.ssh/production_deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes \
             "$DEPLOY_USER@$DEPLOY_HOST" \
-            "DEPLOY_PATH_B64='$deploy_path_b64' RUN_BACKUP_NOW='$RUN_BACKUP_NOW' bash -s" <<'REMOTE'
+            "DEPLOY_PATH_B64='$deploy_path_b64' BACKUP_FILES_B64='$backup_files_b64' RUN_BACKUP_NOW='$RUN_BACKUP_NOW' bash -s" <<'REMOTE'
           set -euo pipefail
 
           deploy_path="$(printf '%s' "$DEPLOY_PATH_B64" | base64 --decode)"
+          staging="$(mktemp -d)"
+          trap 'rm -rf -- "$staging"' EXIT
+          printf '%s' "$BACKUP_FILES_B64" | base64 --decode | tar -xzf - -C "$staging"
           require() {
             local description="$1"
             shift
@@ -74,11 +84,11 @@ jobs:
           }
 
           require "production repository at DEPLOY_PATH" test -d "$deploy_path/.git"
-          require "backup script deployed to production repository" test -f "$deploy_path/scripts/backup-postgres-to-yadisk.sh"
-          require "backup systemd service deployed to production repository" test -f "$deploy_path/deploy/backups/putevka-postgres-backup.service"
-          require "backup systemd timer deployed to production repository" test -f "$deploy_path/deploy/backups/putevka-postgres-backup.timer"
+          require "backup script is valid Python" python3 -m py_compile "$staging/scripts/postgres-backup-parts.py"
           require "passwordless sudo for deploy user" sudo -n true
           require "rclone installed on production" command -v rclone
+          require "Python installed on production" command -v python3
+          require "zstd installed on production" command -v zstd
           require "rclone configuration installed" sudo test -s /root/.config/rclone/rclone.conf
 
           if ! sudo test -f /etc/putevka-backup.env; then
@@ -89,6 +99,7 @@ jobs:
               printf '%s\n' 'RCLONE_REMOTE=yadisk_crypt'
               printf '%s\n' 'RCLONE_PATH=putevka/production/postgres'
               printf '%s\n' 'RETENTION_DAYS=30'
+              printf '%s\n' 'BACKUP_QUEUE_MAX_BYTES=2147483648'
             } | sudo install -m 0600 /dev/stdin /etc/putevka-backup.env
           fi
           require "backup environment file installed" sudo test -f /etc/putevka-backup.env
@@ -98,22 +109,24 @@ jobs:
             exit 1
           fi
           require "configured rclone remote $rclone_remote" bash -c "sudo rclone listremotes | grep -Fx '$rclone_remote:' >/dev/null"
+          require "queue limit configured in /etc/putevka-backup.env" sudo grep -Eq '^BACKUP_QUEUE_MAX_BYTES=[1-9][0-9]*$' /etc/putevka-backup.env
 
-          sudo install -m 0750 "$deploy_path/scripts/backup-postgres-to-yadisk.sh" /usr/local/sbin/putevka-postgres-backup
-          sudo install -m 0644 "$deploy_path/deploy/backups/putevka-postgres-backup.service" /etc/systemd/system/putevka-postgres-backup.service
-          sudo install -m 0644 "$deploy_path/deploy/backups/putevka-postgres-backup.timer" /etc/systemd/system/putevka-postgres-backup.timer
+          sudo install -m 0750 "$staging/scripts/postgres-backup-parts.py" /usr/local/sbin/putevka-postgres-backup-parts.new
+          sudo mv -T /usr/local/sbin/putevka-postgres-backup-parts.new /usr/local/sbin/putevka-postgres-backup-parts
+          sudo install -m 0644 "$staging"/deploy/backups/putevka-postgres-backup*.{service,timer} /etc/systemd/system/
           sudo systemctl daemon-reload
-          sudo systemctl enable --now putevka-postgres-backup.timer
-          sudo systemctl is-enabled putevka-postgres-backup.timer
-          sudo systemctl list-timers --all putevka-postgres-backup.timer
+          sudo systemctl enable --now putevka-postgres-backup.timer putevka-postgres-backup-upload.timer
+          sudo systemctl restart putevka-postgres-backup.timer putevka-postgres-backup-upload.timer
+          sudo systemctl list-timers --all 'putevka-postgres-backup*.timer'
 
           if [ "$RUN_BACKUP_NOW" = "true" ]; then
+            sudo systemctl start putevka-postgres-backup-capture.service
             if ! sudo systemctl start putevka-postgres-backup.service; then
               echo "Backup service failed; recent journal follows." >&2
               sudo systemctl --no-pager --full status putevka-postgres-backup.service || true
               sudo journalctl -u putevka-postgres-backup.service -n 100 --no-pager || true
               exit 1
             fi
-            sudo systemctl --no-pager --full status putevka-postgres-backup.service
+            sudo systemctl show -p Result putevka-postgres-backup.service
           fi
           REMOTE

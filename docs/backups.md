@@ -1,52 +1,61 @@
 ---
 title: "Резервные копии PostgreSQL"
-description: "Автоматические зашифрованные дампы production PostgreSQL на Яндекс Диск."
+description: "Зашифрованные дампы production PostgreSQL на Яндекс Диске."
 search:
   exclude: true
 ---
 
-# Резервные копии PostgreSQL на Яндекс Диск
+# Резервные копии PostgreSQL на Яндекс Диске
 
-База остаётся на production-сервере. Скрипт создаёт архив `pg_dump` внутри Docker-контейнера `db`, проверяет его командой `pg_restore --list`, загружает на Яндекс Диск и удаляет файлы старше 30 дней.
+Ежедневный таймер в 10:30 по Томску с разбросом до 15 минут создаёт дамп через
+`docker compose exec db`, проверяет его через `pg_restore --list`, сжимает через
+`zstd -12` и помещает части по 256 КиБ в `BACKUP_DIR/parts-queue`. Загрузчик
+передаёт до восьми частей одновременно. Размер новых частей задаётся через
+`BACKUP_PART_BYTES` (от 65536 до 2097152 байт). Таймер загрузчика срабатывает каждые
+пять минут. Текущая загрузка работает до 30 минут. Пока она идёт, таймер пропускает
+запуски. Следующая попытка продолжает с отсутствующих или неполных частей. Готовый комплект
+находится в `RCLONE_PATH/parts-v1/<идентификатор UTC>` и содержит `manifest.json`.
+Локальный комплект освобождается после подтверждения манифеста. Ротация удаляет
+опубликованные комплекты старше `RETENTION_DAYS` по времени создания дампа.
 
-## OAuth-настройка (рекомендуется)
+## Установка
 
-Нативный backend rclone `yandex` использует OAuth API Яндекса вместо WebDAV. Он создан отдельными remote, поэтому старый WebDAV remote и уже загруженные файлы остаются нетронутыми.
+На сервере нужен `zstd`. В root-конфигурации rclone нужен зашифрованный remote `yadisk_crypt` поверх
+WebDAV remote `yadisk` с адресом `https://webdav.yandex.ru` и паролем приложения
+Яндекс Диска. Параметры production задаются в `/etc/putevka-backup.env`.
+Укажи `BACKUP_QUEUE_MAX_BYTES` с учётом свободного места на разделе
+`BACKUP_DIR`. Резерв на время создания — примерно два размера очередного дампа.
+При исчерпании лимита очередь сохраняется, а создание новой копии завершится
+ошибкой.
 
-1. На production запусти `sudo rclone config` и создай remote `yadisk_oauth` типа `yandex`. Оставь `client_id` и `client_secret` пустыми.
-2. На вопрос о браузере на сервере выбери `n` (сервер headless). На своём компьютере запусти `rclone authorize "yandex"`, войди в Яндекс и разреши доступ. Вставь напечатанный этой командой токен в ожидающий `sudo rclone config` на сервере. Токен не отправляй в чат и не добавляй в репозиторий.
-3. В том же `sudo rclone config` создай `yadisk_oauth_crypt` типа `crypt` с путём `yadisk_oauth:putevka-backups-oauth`. Для читаемых имён выбери `filename_encryption = off`; содержимое при этом остаётся зашифрованным. Пароль crypt сохрани в менеджере паролей.
-4. Проверь доступ: `sudo rclone lsd yadisk_oauth:` и измени в `/etc/putevka-backup.env` значение на `RCLONE_REMOTE=yadisk_oauth_crypt`.
-
-## WebDAV-настройка (старый вариант)
-
-1. В Яндекс ID создай пароль приложения типа **WebDAV-клиент для Яндекс Диска**. Не используй основной пароль аккаунта.
-2. На production установи rclone и выполни `sudo rclone config`.
-3. Создай remote `yadisk`: тип `webdav`, URL `https://webdav.yandex.ru`, vendor `other`, логин Яндекс ID и пароль приложения.
-4. Создай remote `yadisk_crypt`: тип `crypt`, путь `yadisk:putevka-backups`; включи шифрование имён и содержимого. Пароль crypt сохрани в менеджере паролей.
-5. Проверь доступ: `sudo rclone lsd yadisk:`.
-
-## Установка на production
-
-После однократной настройки rclone установка timer выполняется через GitHub Actions: **Actions → Configure Production Backups → Run workflow**. Если `/etc/putevka-backup.env` ещё нет, workflow создаст его с путём текущего production-репозитория, ежедневной ротацией 30 дней и remote `yadisk_crypt`. Для OAuth нужно один раз заменить remote в этом файле на `yadisk_oauth_crypt`; workflow проверяет именно указанный в файле remote.
-
-Workflow использует существующий production SSH-доступ и требует, чтобы deploy-пользователь мог выполнить `sudo` без запроса пароля. Пароль Яндекс Диска и пароль шифрования rclone остаются только на production-сервере.
-
-Если GitHub Actions пока не используется, можно выполнить ту же установку вручную:
+Запусти **Actions → Configure Production Backups → Run workflow**. Workflow
+устанавливает скрипт и таймеры из выбранной ветки. Для уже установленной системы добавь лимит в существующий
+файл окружения перед запуском workflow. Для ручной установки из корня репозитория:
 
 ```bash
-cd /srv/putevka-v-zhizn
-sudo install -m 0750 scripts/backup-postgres-to-yadisk.sh /usr/local/sbin/putevka-postgres-backup
-sudo install -m 0600 deploy/backups/putevka-backup.env.example /etc/putevka-backup.env
-sudoedit /etc/putevka-backup.env
-sudo install -m 0644 deploy/backups/putevka-postgres-backup.service /etc/systemd/system/
-sudo install -m 0644 deploy/backups/putevka-postgres-backup.timer /etc/systemd/system/
+sudo install -m 0750 scripts/postgres-backup-parts.py /usr/local/sbin/putevka-postgres-backup-parts
+sudo install -m 0644 deploy/backups/putevka-postgres-backup*.{service,timer} /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now putevka-postgres-backup.timer
-sudo systemctl start putevka-postgres-backup.service
-sudo journalctl -u putevka-postgres-backup.service -n 100 --no-pager
+sudo systemctl enable --now putevka-postgres-backup.timer putevka-postgres-backup-upload.timer
+sudo systemctl restart putevka-postgres-backup.timer putevka-postgres-backup-upload.timer
 ```
 
-В `/etc/putevka-backup.env` укажи настоящий `APP_DIR` и один из crypt remote: `yadisk_oauth_crypt` для OAuth либо `yadisk_crypt` для WebDAV. Нативный remote без суффикса `_crypt` не шифрует дампы. Timer запускает задачу ежедневно в 03:30 UTC (10:30 по Томску при UTC+7) и наверстывает запуск после перезагрузки. Один запуск ограничен 30 минутами, а rclone выводит прогресс в журнал раз в 30 секунд.
+Для ручного запуска последовательно запусти
+`putevka-postgres-backup-capture.service` и `putevka-postgres-backup.service`.
+Журналы доступны через `journalctl -u` с именем соответствующего сервиса.
 
-Раз в квартал скачивай один архив в отдельную папку и проверяй `sha256sum -c *.sha256` и `pg_restore --list`; не восстанавливай тестовый файл поверх production.
+## Проверка и восстановление
+
+Под root загрузи настройки и укажи идентификатор каталога и новый выходной файл
+в существующем каталоге. Команда проверяет SHA-256 каждой части и полного дампа,
+затем запускает `pg_restore --list`. Существующий выходной файл защищён от перезаписи.
+
+```bash
+set -a
+. /etc/putevka-backup.env
+set +a
+/usr/local/sbin/putevka-postgres-backup-parts restore 2026-12-01T14-41-20Z /var/tmp/putevka-test.dump
+```
+
+Копии прежнего формата лежат непосредственно в `RCLONE_PATH`. Для них скачай
+пару `.dump` и `.sha256`, сравни SHA-256 и запусти `pg_restore --list`.

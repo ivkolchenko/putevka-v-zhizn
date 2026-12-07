@@ -141,16 +141,21 @@ def complete_telegram_message(task_id: str, worker_id: str) -> TelegramMessageTa
     return task
 
 
+@transaction.atomic
 def fail_telegram_message(task_id: str, worker_id: str, error: str, retryable: bool = True) -> TelegramMessageTask:
-    task = TelegramMessageTask.objects.get(pk=task_id)
+    task = TelegramMessageTask.objects.select_for_update().get(pk=task_id)
     if task.locked_by and task.locked_by != worker_id:
         raise ValueError("Telegram message task is locked by another worker")
+    if task.status == TelegramMessageTask.Status.FAILED:
+        return task
     task.error = error[:4000]
     task.locked_by = ""
     task.locked_until = None
     if retryable and task.attempts < task.max_attempts:
         task.status = TelegramMessageTask.Status.RETRY
+        task.failed_at = None
     else:
         task.status = TelegramMessageTask.Status.FAILED
-    task.save(update_fields=["status", "error", "locked_by", "locked_until", "updated_at"])
+        task.failed_at = timezone.now()
+    task.save(update_fields=["status", "error", "locked_by", "locked_until", "failed_at", "updated_at"])
     return task

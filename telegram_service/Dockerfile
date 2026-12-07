@@ -12,5 +12,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY config.py .
 COPY telegram_service ./telegram_service
+COPY structured_logging.py production_entry.py worker_activity.py ./
 
-CMD ["python", "-m", "telegram_service.worker"]
+CMD ["python", "-m", "production_entry", "telegram-service", "-m", "telegram_service.worker"]

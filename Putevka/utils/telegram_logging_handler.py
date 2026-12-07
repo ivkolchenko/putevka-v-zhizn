@@ -7,6 +7,10 @@ class TelegramHandler(logging.Handler):
         self.chat_id = chat_id
 
     def emit(self, record):
+        request = getattr(record, "request", None)
+        if getattr(request, "path_info", None) == "/readyz" and getattr(record, "status_code", None) == 503:
+            # Queuing a Telegram alert would access the database that just failed the probe.
+            return
         try:
             from core.telegram_tasks import enqueue_admin_message
 

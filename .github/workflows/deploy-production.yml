@@ -109,26 +109,30 @@ jobs:
             exit 1
           fi
 
+          if [ ! -S /run/systemd/journal.putevka/dev-log ] || ! systemctl is-active --quiet putevka-log-retention.timer; then
+            echo "Install and verify the Putevka application journal before deploying ADM-68." >&2
+            exit 1
+          fi
+          compose() {
+            docker compose -f docker-compose.yml -f docker-compose.production.yml "$@"
+          }
           git reset --hard "$deploy_sha"
-          docker compose up -d --build
-          docker compose ps
+          compose up -d --build --wait --wait-timeout 60
+          compose exec -T db sh -c 'PGOPTIONS="-c lock_timeout=5s -c statement_timeout=15s" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f -' < deploy/postgres/query-statistics.sql
+          compose ps
 
-          # The existing application redirects an unauthenticated request to
-          # its login page. Startup includes migrations and collectstatic, so
-          # wait for Django instead of treating the first connection reset as
-          # a failed deployment.
-          for attempt in $(seq 1 30); do
-            if curl --fail --silent --show-error --max-time 5 \
-              -H "Host: $deploy_healthcheck_host" \
-              -o /dev/null http://127.0.0.1:8000/; then
-              echo "Web is ready after ${attempt} attempt(s)."
-              exit 0
-            fi
-            sleep 2
-          done
-
-          echo "Web did not become ready within 60 seconds." >&2
-          docker compose ps >&2
-          docker compose logs --tail=100 web >&2
-          exit 1
+          bash scripts/wait-for-web-ready.sh "$deploy_healthcheck_host"
+          address="$(compose port web 8000)"
+          metrics_status="$(curl --silent --show-error --noproxy '*' --max-time 5 \
+            --header "Host: $deploy_healthcheck_host" --output /dev/null --write-out '%{http_code}' \
+            "http://$address/metrics")"
+          test "$metrics_status" = 200
           REMOTE
+
+  deploy-mcp:
+    needs: deploy
+    # Enable after one-time server bootstrap. Use a repository variable because
+    # reusable-job conditions cannot read production environment variables.
+    if: vars.MCP_ENABLED == 'true'
+    uses: ./.github/workflows/deploy-development-mcp.yml
+    secrets: inherit

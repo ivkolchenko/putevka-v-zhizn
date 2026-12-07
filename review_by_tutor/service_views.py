@@ -3,9 +3,11 @@ from collections import defaultdict
 from decimal import Decimal
 
 from django.contrib.auth.decorators import login_required, user_passes_test
+from django.core.exceptions import PermissionDenied
 from django.db.models import Prefetch
 from django.http import HttpResponse
 from django.utils import timezone
+from django.utils.cache import add_never_cache_headers
 from openpyxl import Workbook
 from openpyxl.styles import Font, Alignment
 from openpyxl.utils import get_column_letter
@@ -16,6 +18,7 @@ from family_income.models import (
 from my_study.models import Course, CourseSelection, School
 from review_by_tutor.services.staff_users import build_staff_users_queryset
 from review_by_tutor.views import _staff_check
+from scholar_form.models import UserPersonalData
 
 
 def _dt(value):
@@ -303,10 +306,47 @@ def _append_study_sheets(workbook, users):
     )
 
 
+def _append_personal_data_sheet(workbook, users):
+    fields = (
+        "last_name", "first_name", "middle_name",
+        "passport_series", "passport_number", "passport_issued_at",
+        "passport_issued_by", "passport_department_code", "registration_address",
+        "bank_name", "bank_account", "bank_bik", "bank_correspondent_account",
+        "snils", "phone", "email",
+    )
+    sheet = workbook.create_sheet("Персональные данные")
+    headers = [str(UserPersonalData._meta.get_field(field).verbose_name) for field in fields]
+    sheet.append(["ID участника", *headers])
+    for user in users:
+        data = user.accepted_personal_data
+        if data is None:
+            continue
+        values = [
+            _d(data.passport_issued_at) if field == "passport_issued_at" else getattr(data, field)
+            for field in fields
+        ]
+        sheet.append([user.pk, *values])
+        for cell in sheet[sheet.max_row][1:]:
+            cell.data_type = "s"
+    _format_export_sheet(sheet, {
+        get_column_letter(index): 16 if index == 1 else 24
+        for index in range(1, len(fields) + 2)
+    })
+
+
 @login_required
 @user_passes_test(_staff_check)
 def export_users_xlsx(request):
+    include_personal_data = request.GET.get("include_personal_data") == "1"
+    if include_personal_data and not request.user.has_perm("scholar_form.export_userpersonaldata"):
+        raise PermissionDenied
     qs = build_staff_users_queryset(request)
+    if include_personal_data:
+        qs = qs.prefetch_related(Prefetch(
+            "personal_data",
+            queryset=UserPersonalData.objects.filter(accepted_at__isnull=False),
+            to_attr="accepted_personal_data",
+        ))
     users = list(qs)
 
     wb = Workbook()
@@ -596,6 +636,8 @@ def export_users_xlsx(request):
 
     _append_family_income_sheet(wb, users)
     _append_study_sheets(wb, users)
+    if include_personal_data:
+        _append_personal_data_sheet(wb, users)
 
     # Немного приводим лист в порядок
     ws.freeze_panes = "A2"
@@ -630,4 +672,6 @@ def export_users_xlsx(request):
         content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
     response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    if include_personal_data:
+        add_never_cache_headers(response)
     return response

@@ -1,26 +1,89 @@
 {% extends "staff_templates/base.html" %}
 
-{% block title %}Учёба участника — просмотр{% endblock %}
+{% block title %}Учёба участника{% endblock %}
 
 {% block content %}
     <div class="container py-4">
         <h1 class="mb-4">Учёба: {{ user_obj.get_full_name|default:user_obj.username }}</h1>
 
+        {% include "staff_templates/_messages.html" %}
+
+        <section class="card mb-4" aria-labelledby="staff-preparation-heading">
+            <div class="card-header" id="staff-preparation-heading">Подготовка к ЕГЭ</div>
+            <div class="card-body">
+                {% for row in preparation_rows %}
+                    <article class="border rounded p-3 mb-3">
+                        <h2 class="h5">{{ row.subject.name }}</h2>
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <h3 class="h6">Курсы</h3>
+                                {% for selection in row.selections %}
+                                    <div class="mb-2">
+                                        <div class="fw-semibold">{{ selection.course.title }}</div>
+                                        <div class="small text-muted">{{ selection.course.school.name }}{% if selection.course.duration %} • {{ selection.course.duration.name }}{% endif %}</div>
+                                        {% if selection.course.link %}<a href="{{ selection.course.link }}" target="_blank" rel="noopener noreferrer">Ссылка на курс</a>{% endif %}
+                                    </div>
+                                {% empty %}<p class="text-muted mb-0">Нет выбранных курсов</p>{% endfor %}
+                            </div>
+                            <div class="col-md-6">
+                                <h3 class="h6">Способы подготовки</h3>
+                                {% if row.has_answer %}
+                                    <ul class="mb-2">{% for method in row.staff_methods %}<li>{{ method }}</li>{% endfor %}</ul>
+                                {% else %}<p class="text-muted mb-2">Способ подготовки не указан</p>{% endif %}
+                                {% if row.direction %}<div class="small text-muted">Обновлено: {{ row.direction.updated_at|date:"d.m.Y H:i" }}</div>{% endif %}
+                                <details class="mt-2" {% if row.methods_form.errors %}open{% endif %}>
+                                    <summary>Редактировать способы подготовки</summary>
+                                    <form method="post" class="mt-2">
+                                        {% csrf_token %}
+                                        <input type="hidden" name="action" value="save_preparation">
+                                        <input type="hidden" name="subject_id" value="{{ row.subject.pk }}">
+                                        {{ row.methods_form.non_field_errors }}
+                                        {% for field in row.methods_form %}
+                                            {{ field.errors }}
+                                            {% if not field.is_hidden %}
+                                                <div class="form-check">
+                                                    {{ field }}
+                                                    <label class="form-check-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+                                                </div>
+                                            {% endif %}
+                                        {% endfor %}
+                                        <button type="submit" class="btn btn-sm btn-primary mt-2">Сохранить способы</button>
+                                    </form>
+                                </details>
+                            </div>
+                        </div>
+                    </article>
+                {% empty %}<p class="text-muted mb-0">Предметы подготовки к ЕГЭ пока не указаны.</p>{% endfor %}
+                <form method="post" class="mt-3">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="add_preparation">
+                    {{ add_preparation_form.direction.label_tag }}
+                    {{ add_preparation_form.direction }}
+                    <button type="submit" class="btn btn-sm btn-outline-primary">Добавить предмет</button>
+                    {{ add_preparation_form.direction.errors }}
+                </form>
+            </div>
+        </section>
+
         {# --- Выбранные курсы --- #}
         <div class="card mb-4">
             <div class="card-header">Выбранные курсы</div>
             <div class="card-body">
+                {% if perms.my_study.change_courseselection %}
+                    <a class="btn btn-primary mb-3" href="{% url 'staff_course_selection_add' user_obj.pk %}">Добавить курс</a>
+                {% endif %}
                 {% if selections %}
                     <div class="table-responsive">
                         <table class="table align-middle">
                             <thead>
                             <tr>
-                                <th style="min-width:280px;">Курс</th>
+                                <th style="min-width:180px;">Курс</th>
                                 <th>Школа</th>
                                 <th>Предмет</th>
-                                <th style="min-width:320px;">Мотивация</th>
-                                <th style="min-width:320px;">Нужен куратор</th>
+                                <th style="min-width:160px;">Мотивация</th>
+                                <th>Нужен куратор</th>
                                 <th class="text-end" style="width:1%;">Добавлено</th>
+                                {% if perms.my_study.change_courseselection %}<th>Действия</th>{% endif %}
                             </tr>
                             </thead>
                             <tbody>
@@ -37,10 +100,16 @@
                                     <td>{{ s.course.school.name }}</td>
                                     <td>{{ s.course.subject.name }}</td>
                                     <td class="text-break">{{ s.motivation|default:"—" }}</td>
-                                    <td>{{ s.need_tutor }}</td>
+                                    <td>{{ s.need_tutor|yesno:"Да,Нет" }}</td>
                                     <td class="text-end">
                                         <span class="small text-muted">{{ s.created_at|date:"d.m.Y H:i" }}</span>
                                     </td>
+                                    {% if perms.my_study.change_courseselection %}
+                                        <td>
+                                            <a href="{% url 'staff_course_selection_edit' user_obj.pk s.pk %}">Изменить</a>
+                                            <a href="{% url 'staff_course_selection_remove' user_obj.pk s.pk %}">Снять</a>
+                                        </td>
+                                    {% endif %}
                                 </tr>
                             {% endfor %}
                             </tbody>
@@ -48,6 +117,32 @@
                     </div>
                 {% else %}
                     <div class="text-muted">Нет выбранных курсов.</div>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="card mb-4">
+            <div class="card-header">История выбора курсов</div>
+            <div class="card-body table-responsive">
+                {% if course_selection_events %}
+                    <table class="table align-middle">
+                        <thead>
+                            <tr><th>Дата и время</th><th>Автор</th><th>Действие</th><th>Прежний курс</th><th>Новый курс</th></tr>
+                        </thead>
+                        <tbody>
+                            {% for event in course_selection_events %}
+                                <tr>
+                                    <td>{{ event.created_at|date:"d.m.Y H:i:s" }}</td>
+                                    <td>{{ event.actor_name }} ({{ event.by_staff|yesno:"сотрудник,участник" }})</td>
+                                    <td>{{ event.get_action_display }}</td>
+                                    <td>{{ event.previous_course|default:"—" }}</td>
+                                    <td>{{ event.new_course|default:"—" }}</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                {% else %}
+                    <p class="text-muted mb-0">История пуста.</p>
                 {% endif %}
             </div>
         </div>

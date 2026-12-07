@@ -1,0 +1,19 @@
+services:
+  web:
+    environment:
+      PUTEVKA_STRUCTURED_LOGS: "1"
+    logging:
+      driver: syslog
+      options:
+        syslog-address: unixgram:///run/systemd/journal.putevka/dev-log
+        tag: putevka-web
+        cache-max-size: "5m"
+        cache-max-file: "2"
+  db:
+    command: ["postgres", "-c", "config_file=/etc/postgresql/putevka.conf"]
+    volumes:
+      - ./deploy/postgres/postgresql.conf:/etc/postgresql/putevka.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+  dozzle:
+    image: amir20/dozzle:v11.3.5

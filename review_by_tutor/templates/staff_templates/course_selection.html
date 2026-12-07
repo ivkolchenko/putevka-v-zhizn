@@ -1,0 +1,25 @@
+{% extends "staff_templates/base.html" %}
+
+{% block title %}Выбор курса участника{% endblock %}
+
+{% block content %}
+    <div class="container py-4">
+        <h1 class="mb-3">{% if remove %}Снятие курса{% elif course %}Изменение выбора курса{% else %}Добавление курса{% endif %}</h1>
+        <p>{{ user_obj.get_full_name|default:user_obj.username }}</p>
+        <form method="post">
+            {% csrf_token %}
+            {% if remove %}
+                {% if course_changed %}
+                    <p class="alert alert-warning" role="alert">Выбор курса изменился. Подтвердите снятие текущего курса.</p>
+                {% endif %}
+                <input type="hidden" name="course_id" value="{{ course.pk }}">
+                <p>Снять курс «{{ course }}» у этого участника?</p>
+                <button type="submit" class="btn btn-danger">Подтвердить снятие</button>
+            {% else %}
+                {{ form.as_p }}
+                <button type="submit" class="btn btn-primary">Сохранить выбор</button>
+            {% endif %}
+            <a class="btn btn-outline-secondary" href="{% url 'staff_study_detail' user_obj.pk %}">Отмена</a>
+        </form>
+    </div>
+{% endblock %}

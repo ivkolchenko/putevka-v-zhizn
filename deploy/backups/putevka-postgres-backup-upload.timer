@@ -1,0 +1,10 @@
+[Unit]
+Description=Retry queued Putevka PostgreSQL uploads every five minutes
+
+[Timer]
+OnCalendar=*-*-* *:00/5:00
+Persistent=true
+Unit=putevka-postgres-backup.service
+
+[Install]
+WantedBy=timers.target

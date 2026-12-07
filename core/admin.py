@@ -26,7 +26,9 @@ class TelegramMessageTaskAdmin(admin.ModelAdmin):
     list_display = ("id", "bot_kind", "chat_id", "status", "attempts", "created_at", "sent_at")
     list_filter = ("bot_kind", "status", "created_at", "sent_at")
     search_fields = ("chat_id", "text", "error")
-    readonly_fields = ("id", "created_at", "updated_at", "sent_at", "attempts", "locked_by", "locked_until", "error")
+    readonly_fields = (
+        "id", "created_at", "updated_at", "sent_at", "failed_at", "attempts", "locked_by", "locked_until", "error",
+    )
 
 
 class UserInfoInline(admin.StackedInline):

@@ -1,3 +1,4 @@
+import re
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
@@ -7,6 +8,7 @@ from django.db.models import (
     Case, F, When, Value,
     CharField, IntegerField,
 )
+from django.db.models.functions import Replace
 from django.utils import timezone
 
 from core.models import MotivationLetter
@@ -100,14 +102,30 @@ def build_staff_users_queryset(request):
             Q(user_info__isnull=True) | ~Q(user_info__status="FINAL STAGE")
         )
 
-    for word in q.split():
-        qs = qs.filter(
-            Q(username__icontains=word) | Q(email__icontains=word) |
-            Q(first_name__icontains=word) | Q(last_name__icontains=word) |
-            Q(user_info__first_name__icontains=word) | Q(user_info__last_name__icontains=word) |
-            Q(user_info__middle_name__icontains=word) | Q(user_info__email__icontains=word) |
-            Q(user_info__phone__icontains=word) | Q(user_info__region__icontains=word)
-        )
+    if q:
+        matches = Q()
+        for word in q.split():
+            matches &= (
+                Q(username__icontains=word) | Q(email__icontains=word) |
+                Q(first_name__icontains=word) | Q(last_name__icontains=word) |
+                Q(user_info__first_name__icontains=word) | Q(user_info__last_name__icontains=word) |
+                Q(user_info__middle_name__icontains=word) | Q(user_info__email__icontains=word) |
+                Q(user_info__phone__icontains=word) | Q(registrationpersonaldata__phone__icontains=word) |
+                Q(user_info__region__icontains=word)
+            )
+
+        if re.fullmatch(r"[0-9+() .\-]+", q):
+            digits = re.sub(r"[^0-9]", "", q)
+            if digits:
+                profile_phone = F("user_info__phone")
+                registration_phone = F("registrationpersonaldata__phone")
+                for separator in "+() .-":
+                    profile_phone = Replace(profile_phone, Value(separator), Value(""))
+                    registration_phone = Replace(registration_phone, Value(separator), Value(""))
+                qs = qs.alias(search_profile_phone=profile_phone, search_registration_phone=registration_phone)
+                matches |= Q(search_profile_phone__contains=digits) | Q(search_registration_phone__contains=digits)
+
+        qs = qs.filter(matches)
 
     # Все условия относятся к одной записи выбора курса, без перекрёстных JOIN.
     enrollments = CourseSelection.objects.all()

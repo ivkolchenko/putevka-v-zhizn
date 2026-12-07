@@ -4,9 +4,11 @@ import shutil
 import tempfile
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 from django.test import TestCase, override_settings
+from django.utils import timezone
 from openpyxl import Workbook, load_workbook
 
 from core.models import MotivationLetter, MotivationLetterRubricReview
@@ -23,13 +25,90 @@ from review_by_tutor.services.interview_xlsx import (
     build_prefilled_interview_xlsx,
     import_interview_result_xlsx,
 )
-from scholar_form.models import ScholarVideo, UserInfo
+from scholar_form.models import ScholarVideo, UserInfo, UserPersonalData
 from scholar_form.forms import FamilyForm
 
 TEMP_MEDIA_ROOT = tempfile.mkdtemp()
 
 
+class StaffPreparationMethodsTests(TestCase):
+    def test_staff_can_add_ege_subject_and_edit_its_methods(self):
+        from my_study.models import PreparationDirection
+
+        users = get_user_model()
+        staff = users.objects.create_user(username="prep-staff", is_staff=True)
+        participant = users.objects.create_user(username="prep-child")
+        subject = Subject.objects.create(name="Физика", slug="physics")
+        self.client.force_login(staff)
+        url = reverse("staff_study_detail", args=[participant.pk])
+
+        response = self.client.post(url, {"action": "add_preparation", "direction": subject.pk})
+        self.assertRedirects(response, url)
+        self.assertContains(self.client.get(url), "Редактировать способы подготовки")
+
+        data = {
+            "action": "save_preparation",
+            "subject_id": subject.pk,
+            f"preparation-{subject.pk}-independently": "on",
+        }
+        self.assertRedirects(self.client.post(url, data), url)
+        direction = PreparationDirection.objects.get(user=participant, subject=subject)
+        self.assertTrue(direction.independently)
+
+        data[f"preparation-{subject.pk}-not_started"] = "on"
+        self.assertContains(self.client.post(url, data), "нельзя сочетать")
+        direction.refresh_from_db()
+        self.assertFalse(direction.not_started)
+
+
 class StaffUsersExportTests(TestCase):
+    def test_personal_data_export_requires_permission_and_includes_only_filtered_accepted_data(self):
+        users = get_user_model().objects
+        staff = users.create_user(username="export-staff", is_staff=True)
+        accepted = users.create_user(username="matching-accepted", email="account@example.test")
+        pending = users.create_user(username="matching-pending")
+        excluded = users.create_user(username="excluded-accepted")
+        UserInfo.objects.create(user=accepted, last_name="Анкетная фамилия")
+        UserPersonalData.objects.update_or_create(
+            user=accepted,
+            defaults={
+                "accepted_at": timezone.now(), "last_name": "Фамилия из документов",
+                "passport_series": "0012", "bank_account": "00123456789012345678",
+                "snils": "001-234-567 89", "phone": "=1+1", "email": "documents@example.test",
+            },
+        )
+        UserPersonalData.objects.update_or_create(user=pending, defaults={"passport_series": "0099"})
+        UserPersonalData.objects.update_or_create(user=excluded, defaults={"accepted_at": timezone.now()})
+        self.client.force_login(staff)
+        export_url = reverse("staff_users_export_xlsx")
+        filters = {"registration_confirmed": "0", "q": "matching"}
+        extended = {**filters, "include_personal_data": "1"}
+
+        self.assertEqual(self.client.get(export_url, extended).status_code, 403)
+        staff.user_permissions.add(Permission.objects.get(
+            content_type__app_label="scholar_form",
+            codename="export_userpersonaldata",
+        ))
+        ordinary = load_workbook(BytesIO(self.client.get(export_url, filters).content))
+        response = self.client.get(export_url, extended)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("no-store", response["Cache-Control"])
+        workbook = load_workbook(BytesIO(response.content))
+        self.assertEqual(workbook.sheetnames, ordinary.sheetnames + ["Персональные данные"])
+        sheet = workbook["Персональные данные"]
+        self.assertEqual(sheet.max_row, 2)
+        self.assertEqual(sheet["A2"].value, accepted.pk)
+        self.assertEqual(sheet["B2"].value, "Фамилия из документов")
+        self.assertEqual(sheet["E2"].value, "0012")
+        self.assertEqual(sheet["L2"].value, "00123456789012345678")
+        self.assertEqual(sheet["O2"].value, "001-234-567 89")
+        self.assertEqual(sheet["P2"].value, "=1+1")
+        self.assertEqual(sheet["P2"].data_type, "s")
+        self.assertEqual(sheet["Q2"].value, "documents@example.test")
+
+        empty = self.client.get(export_url, {**extended, "q": "matching-pending"})
+        self.assertEqual(load_workbook(BytesIO(empty.content))["Персональные данные"].max_row, 1)
+
     def test_export_includes_family_income_sheet_without_changing_main_sheet(self):
         staff = get_user_model().objects.create_user(
             username="export-staff", password="password", is_staff=True,

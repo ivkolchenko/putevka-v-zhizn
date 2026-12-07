@@ -7,6 +7,7 @@ on:
     paths:
       - ".github/workflows/deploy-telegram-service.yml"
       - "telegram_service/**"
+      - "worker_activity.py"
       - "docker-compose.telegram.yml"
       - "requirements.txt"
       - "config.py"
@@ -93,6 +94,7 @@ jobs:
 
           rsync -az --delete \
             --include 'telegram_service/***' \
+            --include 'worker_activity.py' \
             --include 'requirements.txt' \
             --include 'config.py' \
             --include 'docker-compose.telegram.yml' \
@@ -127,6 +129,7 @@ jobs:
           cd '$TELEGRAM_RESOLVED_DEPLOY_PATH'
           echo "Deploying Telegram service from branch: $DEPLOY_BRANCH"
           docker network inspect putevka_app >/dev/null 2>&1 || docker network create putevka_app
+          export TELEGRAM_WORKER_ACTIVITY_DIR=/var/lib/putevka-worker-activity/telegram-service
           docker compose --env-file .env.telegram.local -f docker-compose.telegram.yml up -d --build --remove-orphans
           docker compose --env-file .env.telegram.local -f docker-compose.telegram.yml ps
           EOF

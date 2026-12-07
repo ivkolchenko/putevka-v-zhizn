@@ -1,0 +1,91 @@
+<section class="mb-4" aria-labelledby="preparation-heading">
+  <h4 id="preparation-heading">Моя подготовка к ЕГЭ</h4>
+  <p class="text-muted">Добавь предметы ЕГЭ, которые сдаёшь, и отметь, как готовишься. Можно выбрать несколько способов. Выбранные курсы отображаются рядом независимо от отметок.</p>
+  <form method="post" action="{% url 'study:add_preparation' %}" class="row g-2 mb-3">
+    {% csrf_token %}
+    <div class="col-md-8"><label for="id_direction" class="form-label">Предмет ЕГЭ</label>
+      <select name="direction" id="id_direction" class="form-select" required>
+        {% for value, label in preparation_add_form.fields.direction.choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-4 d-flex align-items-end"><button class="btn btn-outline-primary" type="submit">Добавить направление</button></div>
+  </form>
+  <div class="vstack gap-3">
+    {% for direction in directions %}
+    <article class="card"><div class="card-body">
+      <div class="row g-3">
+        <div class="col-lg-5">
+          <h5>{{ direction.title }}</h5>
+          {% for selection in direction.selections %}
+            <div class="mb-2"><a href="{% url 'study:select_course' selection.course_id %}">{{ selection.course.title }}</a><div class="small text-muted">{{ selection.course.school.name }}{% if selection.course.duration %} • {{ selection.course.duration.name }}{% endif %}</div></div>
+          {% empty %}<p class="text-muted">Нет выбранных курсов</p>{% endfor %}
+          {% if direction.has_courses %}<p class="small text-muted">Чтобы удалить направление, сначала удали его выбранные курсы. Если курс недоступен, обратись к администратору.</p>{% endif %}
+        </div>
+        <div class="col-lg-7">
+          <div class="preparation-summary" {% if direction.editing %}hidden{% endif %}>
+            {% if direction.display_methods %}<ul>{% for method in direction.display_methods %}<li>{{ method }}</li>{% endfor %}</ul>{% else %}<p class="text-muted">Способ подготовки не указан</p>{% endif %}
+            <button class="btn btn-sm btn-outline-primary" type="button" data-preparation-edit aria-controls="preparation-form-{{ direction.pk }}" aria-expanded="false">Изменить</button>
+          </div>
+          <div class="preparation-editor" {% if not direction.editing %}hidden{% endif %}>
+            {% if not direction.display_methods %}<p class="text-muted">Способ подготовки не указан</p>{% endif %}
+            {% if direction.has_courses %}<p>Готовлюсь на курсах <span class="small text-muted">— определяется выбранными курсами</span></p>{% endif %}
+            <form id="preparation-form-{{ direction.pk }}" method="post" action="{% url 'study:update_preparation' direction.pk %}" data-preparation-methods data-not-started="{{ direction.not_started|yesno:'true,false' }}" data-independently="{{ direction.independently|yesno:'true,false' }}" data-with-tutor-or-school="{{ direction.with_tutor_or_school|yesno:'true,false' }}">
+              {% csrf_token %}
+              {{ direction.methods_form.non_field_errors }}
+              <fieldset><legend class="fs-6 float-none w-auto">Как готовишься: {{ direction.title }}</legend>
+              {% for field in direction.methods_form %}
+                {% if field.is_hidden %}{{ field }}{{ field.errors }}{% else %}
+                <div class="form-check mb-2">{{ field }}<label class="form-check-label" for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field.errors }}</div>
+                {% endif %}
+              {% endfor %}
+              </fieldset>
+              <button class="btn btn-sm btn-primary mt-2" type="submit">Сохранить</button>
+              <button class="btn btn-sm btn-outline-secondary mt-2" type="button" data-preparation-cancel>Отмена</button>
+            </form>
+          </div>
+          <form method="post" action="{% url 'study:delete_preparation' direction.pk %}" class="mt-2">
+            {% csrf_token %}<button class="btn btn-sm btn-outline-danger" type="submit" {% if direction.has_courses %}disabled{% endif %}>Удалить направление</button>
+          </form>
+        </div>
+      </div>
+    </div></article>
+    {% empty %}<p class="text-muted">Добавь первый предмет, чтобы указать способы подготовки.</p>{% endfor %}
+  </div>
+</section>
+<script>
+document.querySelectorAll('[data-preparation-methods]').forEach(function (form) {
+  const boxes = form.querySelectorAll('input[type="checkbox"]');
+  boxes.forEach(function (box) {
+    box.addEventListener('change', function () {
+      if (!box.checked) return;
+      if (box.name.endsWith('-not_started')) {
+        boxes.forEach(function (other) { if (other !== box) other.checked = false; });
+      } else {
+        const notStarted = form.querySelector('input[name$="-not_started"]');
+        if (notStarted) notStarted.checked = false;
+      }
+    });
+  });
+});
+document.querySelectorAll('article.card').forEach(function (card) {
+  const summary = card.querySelector('.preparation-summary');
+  const editor = card.querySelector('.preparation-editor');
+  const edit = card.querySelector('[data-preparation-edit]');
+  const cancel = card.querySelector('[data-preparation-cancel]');
+  if (!edit || !cancel) return;
+  edit.addEventListener('click', function () {
+    summary.hidden = true; editor.hidden = false; edit.setAttribute('aria-expanded', 'true');
+    const input = editor.querySelector('input[type="checkbox"]'); if (input) input.focus();
+  });
+  cancel.addEventListener('click', function () {
+    const form = editor.querySelector('form'); form.reset();
+    const saved = {not_started: form.dataset.notStarted === 'true', independently: form.dataset.independently === 'true', with_tutor_or_school: form.dataset.withTutorOrSchool === 'true'};
+    form.querySelectorAll('input[type="checkbox"]').forEach(function (box) {
+      Object.keys(saved).forEach(function (key) { if (box.name.endsWith('-' + key)) box.checked = saved[key]; });
+    });
+    editor.querySelectorAll('.errorlist').forEach(function (errors) { errors.remove(); });
+    editor.hidden = true; summary.hidden = false;
+    edit.setAttribute('aria-expanded', 'false'); edit.focus();
+  });
+});
+</script>
