@@ -65,6 +65,7 @@ jobs:
 
           rsync -az --delete \
             --include 'ai_service/***' \
+            --include 'worker_activity.py' \
             --include 'core/' \
             --include 'core/__init__.py' \
             --include 'core/llm_safe.py' \
@@ -103,6 +104,7 @@ jobs:
           cd '$DEPLOY_PATH'
           echo "Deploying AI service from branch: $DEPLOY_BRANCH"
           docker network inspect putevka_app >/dev/null 2>&1 || docker network create putevka_app
+          export AI_WORKER_ACTIVITY_DIR=/var/lib/putevka-worker-activity/ai-worker
           docker compose --env-file .env.ai.local -f docker-compose.ai.yml up -d --build --remove-orphans
           docker compose --env-file .env.ai.local -f docker-compose.ai.yml ps
           EOF

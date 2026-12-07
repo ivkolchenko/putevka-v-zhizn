@@ -11,9 +11,12 @@ services:
       AI_WORKER_ID: ${AI_WORKER_ID:-ai-worker-local-1}
       AI_WORKER_POLLING_INTERVAL: ${AI_WORKER_POLLING_INTERVAL:-10}
       AI_WORKER_LEASE_SECONDS: ${AI_WORKER_LEASE_SECONDS:-900}
+      WORKER_ACTIVITY_FILE: /run/putevka-worker-activity/last-success
       OPENAI_TRANSCRIBE_CHUNK_MIN_CONCURRENCY: ${OPENAI_TRANSCRIBE_CHUNK_MIN_CONCURRENCY:-1}
       OPENAI_TRANSCRIBE_CHUNK_MAX_CONCURRENCY: ${OPENAI_TRANSCRIBE_CHUNK_MAX_CONCURRENCY:-4}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - "${AI_WORKER_ACTIVITY_DIR:-./.worker-activity/ai-worker}:/run/putevka-worker-activity"
     networks:
       - putevka_app
     restart: unless-stopped

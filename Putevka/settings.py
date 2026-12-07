@@ -20,6 +20,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 import config
+from structured_logging import STRUCTURED, production_config
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -35,6 +36,7 @@ TELEGRAM_SERVICE_TOKEN = os.getenv("TELEGRAM_SERVICE_TOKEN", "")
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.getenv("DEBUG", "false").lower() in {"1", "true", "yes", "on"}
+DEVELOPMENT_MCP_IMPORT_ENABLED = os.getenv("DEVELOPMENT_MCP_IMPORT_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
 CSRF_FAILURE_VIEW = "core.error_views.csrf_failure"
 
 # Controls only the final submission of a candidate questionnaire. Existing
@@ -75,6 +77,7 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    'Putevka.http_metrics.HttpMetricsMiddleware',
     'Putevka.utils.middlewares.RequestMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
@@ -85,6 +88,9 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
+
+if STRUCTURED:
+    MIDDLEWARE.insert(0, 'Putevka.utils.request_logging.RequestLoggingMiddleware')
 
 ROOT_URLCONF = 'Putevka.urls'
 
@@ -122,7 +128,7 @@ if DATABASE_URL:
     DATABASES = {
         "default": dj_database_url.config(
             default=DATABASE_URL,
-            conn_max_age=60,
+            conn_max_age=int(os.getenv("DJANGO_DB_CONN_MAX_AGE", "60")),
         )
     }
 else:
@@ -218,8 +224,8 @@ LOGIN_REDIRECT_URL = '/'
 LOGOUT_REDIRECT_URL = '/'
 
 LOG_DIR = os.path.join(BASE_DIR, 'logs')
-if not os.path.exists(LOG_DIR):
-    os.makedirs(LOG_DIR)
+if not STRUCTURED:
+    os.makedirs(LOG_DIR, exist_ok=True)
 
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 DJANGO_LOG_LEVEL = os.getenv("DJANGO_LOG_LEVEL", LOG_LEVEL).upper()
@@ -375,6 +381,22 @@ LOGGING = {
         }
     }
 }
+
+if STRUCTURED:
+    LOGGING = production_config("web", LOG_LEVEL)
+    LOGGING["loggers"]["http_access"] = {"level": "INFO"}
+    for name in ("core", "documents", "scholar_form", "review_by_tutor", "subscriber", "Shadows", "ai_service"):
+        LOGGING["loggers"][name] = {"level": AI_LOG_LEVEL if name == "ai_service" else APP_LOG_LEVEL}
+    if config.TELEGRAM_LOG_CHAT_ID:
+        LOGGING["handlers"]["telegram_errors"] = {
+            "class": "Putevka.utils.telegram_logging_handler.TelegramHandler",
+            "level": "ERROR",
+            "formatter": "json",
+            "token": "",
+            "chat_id": config.TELEGRAM_LOG_CHAT_ID,
+        }
+        for name in ("django.request", "core", "documents", "scholar_form", "review_by_tutor", "subscriber", "Shadows", "ai_service"):
+            LOGGING["loggers"][name]["handlers"] = ["telegram_errors"]
 
 ALLOWED_VIDEO_MIME = {
     "video/mp4", "video/quicktime", "video/x-matroska", "video/webm", "application/octet-stream"

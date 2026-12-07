@@ -21,7 +21,7 @@
         {% if user.is_authenticated %}
             <aside class="col-12 col-lg-3 col-xl-2">
                 <div class="p-3">
-                    <a href="{% url 'staff_users_list' %}" class="btn btn-outline-secondary w-100 mb-3">
+                    <a href="{% url 'staff_users_list' %}" data-staff-users-return class="btn btn-outline-secondary w-100 mb-3">
                         К списку
                     </a>
                     {% include 'staff_templates/_sidebar.html' %}
@@ -36,6 +36,7 @@
 </div>
 
 {% block extra_js %}{% endblock %}
+<script src="{% static 'js/staff_users_return.js' %}" defer></script>
 
 <script>
     document.addEventListener("notif-read", decrementBadge);

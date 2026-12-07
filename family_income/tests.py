@@ -691,7 +691,7 @@ class FamilyIncomeStaffViewTests(TestCase):
 
         response = self.client.get(url)
         self.assertContains(response, "Вернуть на доработку")
-        self.assertNotContains(response, "Подтвердить карточку")
+        self.assertContains(response, "Подтвердить карточку и все документы")
 
         response = self.client.post(
             url,
@@ -703,6 +703,70 @@ class FamilyIncomeStaffViewTests(TestCase):
         self.assertRedirects(response, url)
         self.case.refresh_from_db()
         self.assertEqual(self.case.status, FamilyIncomeCase.Status.REVISION)
+
+    def test_bulk_approval_preserves_data_and_records_each_transition_once(self):
+        self.client.force_login(self.staff)
+        url = reverse("staff_family_income", args=[self.candidate.pk])
+        self._save_decision()
+        pending = self._document(FamilyIncomeDocument.Category.OTHER)
+        clarification = self._document(FamilyIncomeDocument.Category.OTHER)
+        clarification.review_status = FamilyIncomeDocument.ReviewStatus.CLARIFICATION
+        clarification.staff_comment = "Служебный комментарий"
+        clarification.save()
+        approved = self._document(FamilyIncomeDocument.Category.OTHER)
+        approved.review_status = FamilyIncomeDocument.ReviewStatus.APPROVED
+        approved.save()
+        approved_updated_at = approved.updated_at
+        page = self.client.get(url)
+        self.assertContains(page, "Подтвердить карточку и все документы")
+        self.assertEqual(page.context["unapproved_documents_count"], 2)
+
+        payload = {"form_type": "approve_case_and_documents", "documents_count": "2"}
+        self.client.post(url, {**payload, "documents_count": "1"})
+        self.case.refresh_from_db()
+        self.assertEqual(self.case.status, FamilyIncomeCase.Status.PENDING_REVIEW)
+        self.assertEqual(self.client.post(url, payload).status_code, 302)
+        self.assertEqual(self.client.post(url, payload).status_code, 302)
+
+        self.case.refresh_from_db()
+        self.assertEqual(self.case.status, FamilyIncomeCase.Status.APPROVED)
+        for document in (pending, clarification, approved):
+            document.refresh_from_db()
+            self.assertEqual(document.review_status, FamilyIncomeDocument.ReviewStatus.APPROVED)
+        self.assertEqual(clarification.staff_comment, "Служебный комментарий")
+        self.assertEqual(approved.updated_at, approved_updated_at)
+        decision = self.case.decisions.get()
+        self.assertEqual(str(decision.amount_per_member), "1234.50")
+        self.assertEqual(decision.comment, "Ручной расчёт")
+        events = self.case.audit_events.exclude(action="save_decision")
+        self.assertEqual(events.count(), 3)
+        self.assertEqual(events.filter(action="approve_case", actor=self.staff).count(), 1)
+        self.assertEqual(
+            dict(events.filter(action="approve_document", actor=self.staff).values_list("target_id", "before")),
+            {
+                pending.pk: {"review_status": "pending"},
+                clarification.pk: {"review_status": "clarification"},
+            },
+        )
+        self.assertEqual(UserNotification.objects.filter(recipient=self.candidate).count(), 1)
+        page = self.client.get(url)
+        self.assertContains(page, "История подтверждений")
+        self.assertNotContains(page, "Подтвердить карточку и все документы")
+
+    def test_bulk_approval_rolls_back_document_update_when_audit_fails(self):
+        self.client.force_login(self.staff)
+        item = self._document(FamilyIncomeDocument.Category.OTHER)
+        url = reverse("staff_family_income", args=[self.candidate.pk])
+        with patch("family_income.staff_views.FamilyIncomeAuditEvent.objects.create", side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                self.client.post(url, {"form_type": "approve_case_and_documents", "documents_count": "1"})
+
+        item.refresh_from_db()
+        self.case.refresh_from_db()
+        self.assertEqual(item.review_status, FamilyIncomeDocument.ReviewStatus.PENDING)
+        self.assertEqual(self.case.status, FamilyIncomeCase.Status.PENDING_REVIEW)
+        self.assertFalse(self.case.audit_events.exists())
+        self.assertFalse(UserNotification.objects.filter(recipient=self.candidate).exists())
 
     def test_staff_cannot_approve_case_with_unreviewed_documents(self):
         self._document(FamilyIncomeDocument.Category.OTHER)

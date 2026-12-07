@@ -671,6 +671,11 @@ class AiTask(models.Model):
         indexes = [
             models.Index(fields=["status", "locked_until", "created_at"]),
             models.Index(fields=["source_app", "source_model", "source_object_id", "task_type"]),
+            models.Index(
+                fields=["finished_at"],
+                condition=models.Q(status="FAILED"),
+                name="core_aitask_failed_at_idx",
+            ),
         ]
 
     def __str__(self):
@@ -705,6 +710,7 @@ class TelegramMessageTask(models.Model):
     locked_by = models.CharField(max_length=128, blank=True, default="")
     locked_until = models.DateTimeField(null=True, blank=True, db_index=True)
     sent_at = models.DateTimeField(null=True, blank=True)
+    failed_at = models.DateTimeField(null=True, blank=True)
     error = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -715,6 +721,11 @@ class TelegramMessageTask(models.Model):
         indexes = [
             models.Index(fields=["status", "locked_until", "created_at"]),
             models.Index(fields=["bot_kind", "chat_id", "created_at"]),
+            models.Index(
+                fields=["failed_at"],
+                condition=models.Q(status="FAILED"),
+                name="core_tg_task_failed_at_idx",
+            ),
         ]
 
     def __str__(self):

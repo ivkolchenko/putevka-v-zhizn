@@ -3,6 +3,7 @@ psycopg2-binary
 python-dotenv
 gunicorn
 whitenoise==6.12.0
+prometheus-client>=0.22,<1
 pyTelegramBotAPI
 requests
 PySocks

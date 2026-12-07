@@ -1,0 +1,12 @@
+[Unit]
+Description=Queue a verified Putevka PostgreSQL dump
+After=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/putevka-backup.env
+ExecStart=/usr/local/sbin/putevka-postgres-backup-parts capture
+TimeoutStartSec=30min
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

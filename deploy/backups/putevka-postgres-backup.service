@@ -1,12 +1,15 @@
 [Unit]
-Description=Back up Putevka PostgreSQL to Yandex Disk
+Description=Upload queued Putevka PostgreSQL backups to Yandex Disk
 Wants=network-online.target
 After=network-online.target docker.service
 
 [Service]
 Type=oneshot
-EnvironmentFile=/etc/putevka-backup.env
-ExecStart=/usr/local/sbin/putevka-postgres-backup
+EnvironmentFile=-/etc/putevka-backup.env
+StateDirectory=putevka-postgres-backup
+StateDirectoryMode=0755
+ExecStart=/usr/local/sbin/putevka-postgres-backup-parts upload
+ExecStopPost=/usr/local/sbin/putevka-postgres-backup-parts record-result
 # Prevent a failed network transfer from blocking all later scheduled backups.
 TimeoutStartSec=30min
 Nice=10

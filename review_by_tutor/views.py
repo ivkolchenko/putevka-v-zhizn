@@ -12,6 +12,7 @@ from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required, user_passes_test
+from django.core.exceptions import PermissionDenied
 from django.core.mail import send_mail
 from django.core.paginator import Paginator, PageNotAnInteger, EmptyPage
 from django.db import transaction
@@ -22,7 +23,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.encoding import smart_str
 from django.utils.text import slugify
-from django.views.decorators.http import require_POST, require_GET
+from django.views.decorators.http import require_POST, require_GET, require_http_methods
 from docx import Document as WordDocument
 
 from Putevka import settings
@@ -33,7 +34,9 @@ from core.forms import SendNotificationForm
 from core.models import MotivationLetter, Notification, UserNotification
 from core.services.email_service import send_email_to_user
 from documents.models import Document, DocumentType
-from my_study.models import CourseSelection, UniversityPriority, AssessmentResult, School, Course
+from my_study.forms import PreparationAddForm, PreparationMethodsForm, StaffCourseSelectionForm
+from my_study.preparation import ensure_course_direction, preparation_rows
+from my_study.models import CourseSelection, CourseSelectionEvent, UniversityPriority, AssessmentResult, School, Course, PreparationDirection
 from review_by_tutor.forms import MotivationLetterStaffForm, UserInfoStaffForm, ScholarVideoStaffForm, \
     DocumentStaffUploadForm, DocumentCommentForm, \
     DocumentStatusForm, InterviewForm, TestAssignmentCreateForm, TestAssignmentEditForm, TestResultForm, \
@@ -928,17 +931,41 @@ def staff_study_detail(request, user_id: int):
     user_obj = get_object_or_404(User, pk=user_id)
     send_notification_form = handle_send_notification(request, user_obj)
 
-    if request.method == "POST" and request.POST.get("action") == "send_notification":
-        handle_send_notification(request, user_obj)
-        logger.info("SADF")
+    action = request.POST.get("action")
+    if action == "send_notification":
+        return redirect("staff_study_detail", user_id=user_id)
+
+    add_preparation_form = PreparationAddForm(request.POST if action == "add_preparation" else None)
+    if add_preparation_form.is_bound and add_preparation_form.is_valid():
+        PreparationDirection.objects.get_or_create(
+            user=user_obj, subject_id=add_preparation_form.cleaned_data["direction"],
+        )
         return redirect("staff_study_detail", user_id=user_id)
 
     selections = (
         CourseSelection.objects
-        .select_related("course__school", "course__subject")
-        .filter(user_id=user_id)
+        .select_related("course__school", "course__subject", "course__duration")
+        .filter(user_id=user_id, course__subject__is_olympiad=False)
         .order_by("-created_at", "-id")
     )
+
+    preparation_summary = preparation_rows(user_obj)
+    edited_subject = request.POST.get("subject_id") if action == "save_preparation" else None
+    for row in preparation_summary:
+        subject_id = row["subject"].pk
+        form = PreparationMethodsForm(
+            request.POST if edited_subject == str(subject_id) else None,
+            initial={field: getattr(row["direction"], field, False) for field in PreparationMethodsForm.base_fields},
+            has_courses=row["has_courses"],
+            prefix=f"preparation-{subject_id}",
+        )
+        row["methods_form"] = form
+        if form.is_bound and form.is_valid():
+            PreparationDirection.objects.update_or_create(
+                user=user_obj, subject_id=subject_id, defaults=form.cleaned_data,
+            )
+            messages.success(request, "Способы подготовки сохранены.")
+            return redirect("staff_study_detail", user_id=user_id)
 
     priorities = (
         UniversityPriority.objects
@@ -956,12 +983,68 @@ def staff_study_detail(request, user_id: int):
     return render(request, "staff_templates/study_detail.html", {
         "user_obj": user_obj,
         "selections": selections,
+        "course_selection_events": user_obj.course_selection_events.all(),
+        "preparation_rows": preparation_summary,
+        "add_preparation_form": add_preparation_form,
         "priorities": priorities,
         "assessments": assessments,
         "active": "study",
         "send_notification_form": send_notification_form,
 
     })
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def staff_course_selection(request, user_id, selection_id=None, remove=False):
+    if not request.user.is_staff or not request.user.has_perm("my_study.change_courseselection"):
+        raise PermissionDenied
+
+    users = User.objects.select_for_update() if request.method == "POST" else User.objects.all()
+    user_obj = get_object_or_404(users, pk=user_id)
+    selection = None
+    if selection_id is not None:
+        selection = get_object_or_404(
+            CourseSelection.objects.select_related("course__school"),
+            user=user_obj,
+            pk=selection_id,
+        )
+    previous_course = selection.course if selection else None
+    form = None
+    course_changed = False
+
+    if remove:
+        if request.method == "POST":
+            course_changed = request.POST.get("course_id") != str(selection.course_id)
+            if not course_changed:
+                selection.delete()
+                CourseSelectionEvent.record(user_obj, request.user, previous_course, None, by_staff=True)
+                messages.success(request, "Курс снят.")
+                return redirect("staff_study_detail", user_id=user_id)
+    else:
+        form = StaffCourseSelectionForm(
+            request.POST if request.method == "POST" else None,
+            instance=selection,
+            user=user_obj,
+        )
+        if form.is_valid():
+            saved = form.save(commit=False)
+            saved.user = user_obj
+            saved.save()
+            ensure_course_direction(user_obj, saved.course)
+            CourseSelectionEvent.record(user_obj, request.user, previous_course, saved.course, by_staff=True)
+            messages.success(request, "Выбор курса сохранён.")
+            return redirect("staff_study_detail", user_id=user_id)
+
+    return render(request, "staff_templates/course_selection.html", {
+        "user_obj": user_obj,
+        "course": previous_course,
+        "form": form,
+        "remove": remove,
+        "course_changed": course_changed,
+        "active": "study",
+    }, status=409 if course_changed else 200)
 
 
 @require_POST

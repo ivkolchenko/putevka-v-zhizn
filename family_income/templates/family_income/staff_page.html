@@ -1,4 +1,5 @@
 {% extends "staff_templates/base.html" %}
+{% load l10n %}
 
 {% block title %}Семья и доход — модерация{% endblock %}
 
@@ -55,11 +56,7 @@
           <h2 class="h5 mb-1">Решение по карточке</h2>
           {% if case.status == 'approved' %}
             <p class="mb-0 text-success">Карточка подтверждена. Итоговый доход можно изменить. Для повторной проверки нажмите «Вернуть на проверку».</p>
-          {% elif case.status == 'pending_review' and unapproved_documents_count %}
-            <p class="mb-0 text-muted">Перед подтверждением завершите проверку документов: осталось {{ unapproved_documents_count }}.</p>
-          {% elif case.status == 'pending_review' %}
-            <p class="mb-0 text-muted">Все документы подтверждены или документов нет. Карточку можно подтвердить.</p>
-          {% else %}
+          {% elif case.status != 'pending_review' %}
             <p class="mb-0 text-muted">Карточку можно подтвердить после отправки соискателем на проверку.</p>
           {% endif %}
         </div>
@@ -72,17 +69,31 @@
         {% elif case.status == 'pending_review' %}
           <div class="d-flex flex-wrap gap-2">
             <button class="btn btn-outline-warning" type="button" data-bs-toggle="collapse" data-bs-target="#case-revision-form">Вернуть на доработку</button>
-            {% if not unapproved_documents_count %}
-              <form method="post">
-                {% csrf_token %}
-                <input type="hidden" name="form_type" value="approve_case">
-                <button class="btn btn-success">Подтвердить карточку</button>
-              </form>
-            {% endif %}
+            <button class="btn btn-success" type="button" data-bs-toggle="modal" data-bs-target="#approve-case-modal">Подтвердить карточку и все документы</button>
           </div>
         {% endif %}
       </div>
       {% if case.status == 'pending_review' %}
+        <div class="modal fade" id="approve-case-modal" tabindex="-1" aria-labelledby="approve-case-title" aria-hidden="true">
+          <div class="modal-dialog">
+            <form method="post" class="modal-content">
+              {% csrf_token %}
+              <input type="hidden" name="form_type" value="approve_case_and_documents">
+              <input type="hidden" name="documents_count" value="{{ unapproved_documents_count|unlocalize }}">
+              <div class="modal-header">
+                <h2 class="modal-title fs-5" id="approve-case-title">Подтвердить карточку и все документы</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть"></button>
+              </div>
+              <div class="modal-body">
+                <p class="mb-0">Карточка будет подтверждена. Число документов, статус которых изменится, — <strong>{{ unapproved_documents_count }}</strong>.</p>
+              </div>
+              <div class="modal-footer">
+                <button class="btn btn-secondary" type="button" data-bs-dismiss="modal">Отмена</button>
+                <button class="btn btn-success" type="submit">Подтвердить</button>
+              </div>
+            </form>
+          </div>
+        </div>
         <div class="collapse {% if revision_form.errors %}show{% endif %} mt-3" id="case-revision-form">
           <form method="post" class="border-top pt-3">
             {% csrf_token %}
@@ -95,6 +106,27 @@
         </div>
       {% endif %}
     </section>
+
+    {% if approval_history %}
+      <details class="card mb-4">
+        <summary class="card-header">История подтверждений</summary>
+        <ul class="list-group list-group-flush">
+          {% for event in approval_history %}
+            <li class="list-group-item">
+              {{ event.created_at|date:"d.m.Y H:i:s" }} ·
+              {% if event.actor %}{{ event.actor.get_full_name|default:event.actor.username }}{% else %}Сотрудник удалён{% endif %} ·
+              {% if event.action == 'approve_case' %}
+                Карточка: «На проверке» → «Подтверждена»
+              {% else %}
+                Документ № {{ event.target_id }}:
+                {% if event.before.review_status == 'clarification' %}«Требуется уточнение»{% else %}«На проверке»{% endif %}
+                → «Подтверждён»
+              {% endif %}
+            </li>
+          {% endfor %}
+        </ul>
+      </details>
+    {% endif %}
 
     {% for section in sections %}
       <section class="card mb-4">

@@ -11,7 +11,10 @@ services:
       TELEGRAM_WORKER_ID: ${TELEGRAM_WORKER_ID:-telegram-worker-local-1}
       TELEGRAM_WORKER_POLLING_INTERVAL: ${TELEGRAM_WORKER_POLLING_INTERVAL:-5}
       TELEGRAM_WORKER_LEASE_SECONDS: ${TELEGRAM_WORKER_LEASE_SECONDS:-120}
+      WORKER_ACTIVITY_FILE: /run/putevka-worker-activity/last-success
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - "${TELEGRAM_WORKER_ACTIVITY_DIR:-./.worker-activity/telegram-service}:/run/putevka-worker-activity"
     networks:
       - putevka_app
     restart: unless-stopped

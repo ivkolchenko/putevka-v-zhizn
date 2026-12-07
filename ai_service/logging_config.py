@@ -2,6 +2,7 @@ import logging
 import logging.config
 import os
 from pathlib import Path
+from structured_logging import STRUCTURED, production_config
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -9,9 +10,15 @@ LOG_DIR = Path(os.getenv("AI_LOG_DIR", BASE_DIR / "logs"))
 
 
 def configure_logging() -> None:
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
     level = os.getenv("LOG_LEVEL", "INFO").upper()
     ai_level = os.getenv("AI_LOG_LEVEL", level).upper()
+    if STRUCTURED:
+        config = production_config("ai-worker", level)
+        config["loggers"]["ai_service"] = {"level": ai_level}
+        logging.config.dictConfig(config)
+        return
+
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
     http_level = os.getenv("AI_HTTP_LOG_LEVEL", "WARNING").upper()
 
     logging.config.dictConfig(

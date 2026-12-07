@@ -79,6 +79,46 @@ class CourseSelection(models.Model):
         return f"{self.user} → {self.course}"
 
 
+class CourseSelectionEvent(models.Model):
+    class Action(models.TextChoices):
+        ADDED = "added", "Добавление"
+        UPDATED = "updated", "Изменение"
+        REPLACED = "replaced", "Замена"
+        REMOVED = "removed", "Снятие"
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="course_selection_events")
+    actor = models.ForeignKey(User, null=True, on_delete=models.SET_NULL, related_name="+")
+    actor_name = models.CharField(max_length=255)
+    by_staff = models.BooleanField()
+    action = models.CharField(max_length=8, choices=Action.choices)
+    previous_course = models.CharField(max_length=403, blank=True)
+    new_course = models.CharField(max_length=403, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-pk"]
+
+    @classmethod
+    def record(cls, user, actor, previous_course, new_course, *, by_staff=False):
+        if previous_course is None:
+            action = cls.Action.ADDED
+        elif new_course is None:
+            action = cls.Action.REMOVED
+        elif previous_course.pk != new_course.pk:
+            action = cls.Action.REPLACED
+        else:
+            action = cls.Action.UPDATED
+        cls.objects.create(
+            user=user,
+            actor=actor,
+            actor_name=actor.get_full_name() or actor.get_username(),
+            by_staff=by_staff,
+            action=action,
+            previous_course=str(previous_course) if previous_course else "",
+            new_course=str(new_course) if new_course else "",
+        )
+
+
 class UniversityPriority(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="uni_priorities")
     university = models.CharField(max_length=200)

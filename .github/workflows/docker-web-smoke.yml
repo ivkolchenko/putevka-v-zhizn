@@ -1,0 +1,180 @@
+name: Docker web smoke test
+
+on:
+  pull_request:
+    paths:
+      - '**/*.py'
+      - '**/*.html'
+      - Dockerfile
+      - .dockerignore
+      - docker-compose.yml
+      - entrypoint.sh
+      - requirements.txt
+      - scripts/wait-for-web-ready.sh
+      - .github/workflows/docker-web-smoke.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Start web and disposable PostgreSQL
+        run: |
+          cat > .env <<'ENV'
+          POSTGRES_DB=smoke
+          POSTGRES_USER=smoke
+          POSTGRES_PASSWORD=smoke-database-only
+          SECRET_KEY=smoke-test-only
+          DEBUG=false
+          ALLOWED_HOSTS=127.0.0.1
+          BASE_URL=http://127.0.0.1:8000
+          AI_SERVICE_TOKEN=smoke-ai-only
+          TELEGRAM_SERVICE_TOKEN=smoke-telegram-only
+          DJANGO_SUPERUSER_USERNAME=smoke-admin
+          DJANGO_SUPERUSER_PASSWORD=smoke-admin-only
+          ENV
+          docker compose up -d --build web
+      - name: Check Gunicorn and authenticate through Django
+        run: |
+          set -euo pipefail
+          bash scripts/wait-for-web-ready.sh 127.0.0.1
+          address="$(docker compose port web 8000)"
+          test "$(curl --fail --silent --show-error --max-time 5 "http://$address/healthz")" = ok
+          docker compose exec -T web sh -ec '
+            tr "\\000" " " </proc/1/cmdline | grep -i gunicorn
+            test -s /app/staticfiles/admin/css/base.css
+          '
+          python3 - "$address" <<'PY'
+          import http.cookiejar
+          import sys
+          import urllib.parse
+          import urllib.request
+
+          login = f"http://{sys.argv[1]}/admin/login/"
+          cookies = http.cookiejar.CookieJar()
+          browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cookies))
+          with browser.open(login, timeout=10) as response:
+              assert response.status == 200
+          csrf = next(cookie.value for cookie in cookies if cookie.name == "csrftoken")
+          body = urllib.parse.urlencode({
+              "username": "smoke-admin",
+              "password": "smoke-admin-only",
+              "csrfmiddlewaretoken": csrf,
+              "next": "/admin/",
+          }).encode()
+          request = urllib.request.Request(login, data=body, headers={"Referer": login})
+          with browser.open(request, timeout=10) as response:
+              assert response.status == 200
+              assert urllib.parse.urlsplit(response.url).path == "/admin/", response.url
+          assert any(cookie.name == "sessionid" for cookie in cookies), "Login did not create a session"
+          PY
+      - name: Verify the Gunicorn metrics endpoint
+        run: |
+          docker compose exec -T web python - <<'PY'
+          import glob
+          from urllib.request import urlopen
+
+          from prometheus_client.parser import text_string_to_metric_families
+
+          def scrape():
+              with urlopen("http://127.0.0.1:8000/metrics", timeout=5) as response:
+                  assert response.headers["X-Putevka-Metrics-Generation"]
+                  families = text_string_to_metric_families(response.read().decode())
+                  return [
+                      sample
+                      for family in families for sample in family.samples
+                  ]
+
+          def request_counts():
+              return {
+                  sample.labels["status_class"]: sample.value
+                  for sample in scrape()
+                  if sample.name == "putevka_django_http_request_duration_seconds_count"
+              }
+
+          assert len(glob.glob("/tmp/putevka-prometheus/histogram_*.db")) == 2
+          available = [sample for sample in scrape() if sample.name == "putevka_queue_available"]
+          assert len(available) == 2
+          assert {sample.labels["queue"]: sample.value for sample in available} == {"ai": 1, "telegram": 1}
+          before = request_counts()
+          for path in ("/healthz", "/readyz", "/metrics"):
+              with urlopen("http://127.0.0.1:8000" + path, timeout=5) as response:
+                  assert response.status == 200
+          assert request_counts() == before
+          with urlopen("http://127.0.0.1:8000/admin/login/", timeout=5) as response:
+              assert response.status == 200
+          assert request_counts()["2xx"] == before["2xx"] + 1
+          PY
+      - name: Check worker activity across stop and restart
+        run: |
+          docker compose exec -T web python - <<'PY'
+          import os
+          import subprocess
+          import sys
+          import time
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+
+          def observe_poll(service, prefix, marker, previous):
+              env = dict(os.environ, WORKER_ACTIVITY_FILE=str(marker))
+              env[f"{prefix}_DJANGO_BASE_URL"] = "http://127.0.0.1:8000"
+              env[f"{prefix}_WORKER_POLLING_INTERVAL"] = "1"
+              with subprocess.Popen([sys.executable, "-m", service + ".worker"], env=env) as worker:
+                  try:
+                      for _ in range(100):
+                          if marker.is_file() and marker.stat().st_mtime_ns > previous:
+                              return
+                          if worker.poll() is not None:
+                              raise AssertionError(f"{service} exited before a successful poll")
+                          time.sleep(0.1)
+                      raise AssertionError(f"{service} did not update its activity marker")
+                  finally:
+                      if worker.poll() is None:
+                          worker.terminate()
+
+          with TemporaryDirectory() as directory:
+              for service, prefix in (("ai_service", "AI"), ("telegram_service", "TELEGRAM")):
+                  marker = Path(directory) / service
+                  observe_poll(service, prefix, marker, 0)
+                  timestamp = marker.stat().st_mtime_ns
+                  time.sleep(2)
+                  assert marker.stat().st_mtime_ns == timestamp
+                  observe_poll(service, prefix, marker, timestamp)
+          PY
+      - name: Check probe and metrics responses with PostgreSQL stopped
+        run: |
+          set -euo pipefail
+          address="$(docker compose port web 8000)"
+          docker compose stop db
+          test "$(curl --fail --silent --show-error --max-time 5 "http://$address/healthz")" = ok
+          status="$(curl --silent --show-error --max-time 5 --output /tmp/readyz.txt \
+            --write-out '%{http_code}' "http://$address/readyz")"
+          test "$status" = 503
+          test "$(cat /tmp/readyz.txt)" = unavailable
+          metrics="$(curl --fail --silent --show-error --max-time 5 "http://$address/metrics")"
+          grep -q '^putevka_django_http_request_duration_seconds_bucket{' <<<"$metrics"
+          grep -Fx 'putevka_queue_available{queue="ai"} 0.0' <<<"$metrics"
+          grep -Fx 'putevka_queue_available{queue="telegram"} 0.0' <<<"$metrics"
+          test "$(grep -c '^putevka_queue_.*{' <<<"$metrics")" = 2
+      - name: Check queue metrics after PostgreSQL recovers
+        run: |
+          set -euo pipefail
+          docker compose start db
+          bash scripts/wait-for-web-ready.sh 127.0.0.1
+          address="$(docker compose port web 8000)"
+          metrics="$(curl --fail --silent --show-error --max-time 5 "http://$address/metrics")"
+          grep -Fx 'putevka_queue_available{queue="ai"} 1.0' <<<"$metrics"
+          grep -Fx 'putevka_queue_available{queue="telegram"} 1.0' <<<"$metrics"
+      - name: Print startup logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail=150 web db
+      - name: Remove disposable services and volumes
+        if: always()
+        run: docker compose down --volumes
