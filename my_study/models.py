@@ -63,6 +63,22 @@ class CourseSelection(models.Model):
         return f"{self.user} → {self.course}"
 
 
+class SubjectPreparation(models.Model):
+    class Method(models.TextChoices):
+        INDEPENDENT = "independent", "Самостоятельно"
+        COURSES = "courses", "На курсах"
+        NOT_STARTED = "not_started", "Не начал"
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="subject_preparations")
+    subject = models.ForeignKey(Subject, on_delete=models.CASCADE, related_name="preparations")
+    method = models.CharField(max_length=16, choices=Method.choices)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "subject"], name="unique_subject_preparation_per_user"),
+        ]
+
+
 class UniversityPriority(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="uni_priorities")
     university = models.CharField(max_length=200)

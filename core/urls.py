@@ -3,7 +3,13 @@ from django.urls import path
 
 from . import views
 from .views_helper import redirect_to_current_step
-from .views_staff import StaffScholarDossierView, staff_scholar_action
+from .views_staff import (
+    StaffScholarDossierView,
+    staff_scholar_action,
+    staff_scholar_add_study_plan_subject,
+    staff_scholar_study_plan,
+    staff_scholar_update_preparation,
+)
 
 urlpatterns = [
     path('', views.index, name='index'),
@@ -59,6 +65,17 @@ urlpatterns = [
 
     path("staff/scholars/<int:user_id>/", StaffScholarDossierView.as_view(), name="staff_scholar_dossier"),
     path("staff/scholars/<int:user_id>/action/", staff_scholar_action, name="staff_scholar_action"),
+    path("staff/scholars/<int:user_id>/study-plan/", staff_scholar_study_plan, name="staff_scholar_study_plan"),
+    path(
+        "staff/scholars/<int:user_id>/study-plan/subjects/add/",
+        staff_scholar_add_study_plan_subject,
+        name="staff_scholar_add_study_plan_subject",
+    ),
+    path(
+        "staff/scholars/<int:user_id>/study-plan/subjects/<int:subject_id>/",
+        staff_scholar_update_preparation,
+        name="staff_scholar_update_preparation",
+    ),
 
     path("feedback/", views.feedback_view, name="feedback"),
 ]

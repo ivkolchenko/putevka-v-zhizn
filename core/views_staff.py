@@ -4,20 +4,36 @@ from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth import get_user_model
 from django.core.paginator import Paginator
 from django.http import HttpResponseForbidden
-from django.shortcuts import get_object_or_404, redirect
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.decorators import method_decorator
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_POST, require_safe
 from django.views.generic import TemplateView
 
 from config import BASE_URL
+from core.forms_staff import (
+    SendNotificationForm,
+    SetVideoScoreForm,
+    StudyPlanAddSubjectForm,
+    SubjectPreparationForm,
+    UploadStaffDocForm,
+)
 from core.models import UserNotification, Notification
+from core.study_plan import (
+    assessment_mock_results,
+    available_study_plan_subjects,
+    interview_mock_results,
+    mock_progress_chart,
+    study_plan_subjects,
+    subject_preparation_rows,
+)
 from documents.models import Document
+from my_study.models import SubjectPreparation
 from review_by_tutor.forms import StatusChangeForm, ProfileChangeForm, SelectionStepUpdateForm
 from scholar_form.models import UserInfo, StaffNote
 
 User = get_user_model()
-
-from core.forms_staff import SetVideoScoreForm, SendNotificationForm, UploadStaffDocForm
 
 
 @method_decorator(staff_member_required, name="dispatch")
@@ -138,6 +154,90 @@ class StaffScholarDossierView(TemplateView):
             "favorite_notes": favorite_notes,
         })
         return ctx
+
+
+@never_cache
+@staff_member_required
+@require_safe
+def staff_scholar_study_plan(request, user_id):
+    profile = get_object_or_404(
+        UserInfo.objects.select_related("user__telegram_account"),
+        user_id=user_id,
+        status="SCHOLAR",
+    )
+    user_obj = profile.user
+    first_name = profile.first_name.strip() or user_obj.first_name.strip()
+    last_name = profile.last_name.strip() or user_obj.last_name.strip()
+    full_name = " ".join(filter(None, (last_name, first_name, profile.middle_name.strip())))
+    telegram_account = getattr(user_obj, "telegram_account", None)
+    telegram_username = (telegram_account.username or "").strip() if telegram_account else ""
+    tab = request.GET.get("tab")
+    if tab not in ("subjects", "mocks"):
+        tab = "overview"
+
+    context = {
+        "user_obj": user_obj,
+        "profile": profile,
+        "full_name": full_name or user_obj.username,
+        "initials": (first_name[:1] + last_name[:1]).upper(),
+        "email": user_obj.email or profile.email,
+        "telegram_username": telegram_username,
+        "tab": tab,
+    }
+    if tab != "mocks":
+        context["subject_rows"] = subject_preparation_rows(profile)
+        context["preparation_methods"] = SubjectPreparation.Method.choices
+    if tab == "subjects":
+        available_subjects = available_study_plan_subjects(profile)
+        if available_subjects.exists():
+            context["add_subject_form"] = StudyPlanAddSubjectForm(available_subjects=available_subjects)
+    if tab != "subjects":
+        results = assessment_mock_results(user_id)
+        context["mock_results"] = results
+        context["mock_chart"] = mock_progress_chart(results)
+        context["interview_mock_results"] = interview_mock_results(user_id)
+
+    return render(request, "staff/scholar_study_plan.html", context)
+
+
+@never_cache
+@staff_member_required
+@require_POST
+def staff_scholar_add_study_plan_subject(request, user_id):
+    profile = get_object_or_404(UserInfo, user_id=user_id, status="SCHOLAR")
+    form = StudyPlanAddSubjectForm(request.POST, available_subjects=available_study_plan_subjects(profile))
+    if form.is_valid():
+        subject = form.cleaned_data["subject"]
+        profile.planned_exams.add(subject)
+        messages.success(request, f"Предмет «{subject.name}» добавлен в учебный план.")
+    else:
+        messages.warning(request, "Выберите предмет из списка доступных.")
+
+    url = reverse("staff_scholar_study_plan", args=[user_id])
+    return redirect(f"{url}?tab=subjects#study-plan-subjects")
+
+
+@never_cache
+@staff_member_required
+@require_POST
+def staff_scholar_update_preparation(request, user_id, subject_id):
+    profile = get_object_or_404(UserInfo, user_id=user_id, status="SCHOLAR")
+    subject = get_object_or_404(study_plan_subjects(profile), pk=subject_id)
+    form = SubjectPreparationForm(request.POST)
+    if form.is_valid():
+        SubjectPreparation.objects.update_or_create(
+            user_id=profile.user_id,
+            subject=subject,
+            defaults={"method": form.cleaned_data["method"]},
+        )
+        messages.success(request, f"Способ подготовки по предмету «{subject.name}» сохранён.")
+    else:
+        messages.warning(request, "Выберите допустимый способ подготовки.")
+
+    url = reverse("staff_scholar_study_plan", args=[user_id])
+    if request.POST.get("tab") == "subjects":
+        url += "?tab=subjects"
+    return redirect(f"{url}#study-plan-subjects")
 
 
 @staff_member_required

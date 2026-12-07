@@ -1,0 +1,97 @@
+{% extends "staff_templates/base.html" %}
+
+{% block title %}Индивидуальный учебный план — {{ full_name }}{% endblock %}
+
+{% block sidebar %}
+    <a class="btn btn-outline-secondary w-100 mb-3" href="{% url 'staff_scholar_dossier' user_obj.id %}">
+        К карточке стипендиата
+    </a>
+    <div class="card">
+        <div class="card-body">
+            {% if profile.avatar %}
+                <img class="rounded-circle object-fit-cover mb-2" src="{{ profile.avatar.url }}"
+                     width="48" height="48" alt="">
+            {% else %}
+                <div class="d-inline-flex align-items-center justify-content-center rounded-circle bg-primary-subtle text-primary-emphasis mb-2"
+                     style="width: 48px; height: 48px;" aria-hidden="true">
+                    {% if initials %}
+                        <span class="fw-semibold">{{ initials }}</span>
+                    {% else %}
+                        <i class="bi bi-person"></i>
+                    {% endif %}
+                </div>
+            {% endif %}
+            <div class="fw-semibold text-break">{{ full_name }}</div>
+            {% if profile.next_year_class_digit or profile.school_name %}
+                <div class="small text-body-secondary text-break">
+                    {% if profile.next_year_class_digit %}{{ profile.next_year_class_digit }} класс{% endif %}
+                    {% if profile.next_year_class_digit and profile.school_name %} · {% endif %}
+                    {{ profile.school_name }}
+                </div>
+            {% endif %}
+            <nav class="nav nav-pills flex-lg-column border-top pt-3 mt-3" aria-label="Разделы учебного плана">
+                <a class="nav-link{% if tab == 'overview' %} active{% endif %}"
+                   {% if tab == 'overview' %}aria-current="page"{% endif %}
+                   href="{% url 'staff_scholar_study_plan' user_obj.id %}">Обзор</a>
+                <a class="nav-link{% if tab == 'subjects' %} active{% endif %}"
+                   {% if tab == 'subjects' %}aria-current="page"{% endif %}
+                   href="{% url 'staff_scholar_study_plan' user_obj.id %}?tab=subjects">Предметы ЕГЭ</a>
+                <a class="nav-link{% if tab == 'mocks' %} active{% endif %}"
+                   {% if tab == 'mocks' %}aria-current="page"{% endif %}
+                   href="{% url 'staff_scholar_study_plan' user_obj.id %}?tab=mocks">Пробники</a>
+            </nav>
+        </div>
+    </div>
+{% endblock %}
+
+{% block content %}
+    <div class="container py-4">
+        <h1 class="h3 mb-4">Индивидуальный учебный план</h1>
+
+        {% if tab == "overview" %}
+            <section class="card mb-4" aria-labelledby="study-plan-personal-data">
+                <div class="card-body p-3 p-md-4">
+                    <h2 class="h5 mb-3" id="study-plan-personal-data">Личные данные</h2>
+                    <dl class="row row-cols-1 row-cols-sm-2 row-cols-xl-3 g-3 mb-0">
+                        <div class="col">
+                            <dt class="small fw-normal text-body-secondary">ФИО</dt>
+                            <dd class="text-break mb-0">{{ full_name }}</dd>
+                        </div>
+                        <div class="col">
+                            <dt class="small fw-normal text-body-secondary">Класс</dt>
+                            <dd class="mb-0">{{ profile.next_year_class_digit|default_if_none:"—" }}</dd>
+                        </div>
+                        <div class="col">
+                            <dt class="small fw-normal text-body-secondary">Школа</dt>
+                            <dd class="text-break mb-0">{{ profile.school_name|default:"—" }}</dd>
+                        </div>
+                        <div class="col">
+                            <dt class="small fw-normal text-body-secondary">Город</dt>
+                            <dd class="text-break mb-0">{{ profile.city|default:"—" }}</dd>
+                        </div>
+                        <div class="col">
+                            <dt class="small fw-normal text-body-secondary">Телефон</dt>
+                            <dd class="text-break mb-0">{{ profile.phone|default:"—" }}</dd>
+                        </div>
+                        <div class="col">
+                            <dt class="small fw-normal text-body-secondary">Email</dt>
+                            <dd class="text-break mb-0">{{ email|default:"—" }}</dd>
+                        </div>
+                        <div class="col">
+                            <dt class="small fw-normal text-body-secondary">Telegram</dt>
+                            <dd class="text-break mb-0">
+                                {% if telegram_username %}@{{ telegram_username }}{% else %}—{% endif %}
+                            </dd>
+                        </div>
+                    </dl>
+                </div>
+            </section>
+        {% endif %}
+        {% if tab != "mocks" %}
+            {% include "staff/study_plan_subjects.html" %}
+        {% endif %}
+        {% if tab != "subjects" %}
+            {% include "staff/study_plan_mocks.html" %}
+        {% endif %}
+    </div>
+{% endblock %}
