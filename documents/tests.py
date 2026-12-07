@@ -1,5 +1,5 @@
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from scholar_form.models import UserInfo
@@ -79,6 +79,10 @@ class DocumentTrackAccessTests(TestCase):
         self.assertContains(response, "Только альтернативный трек")
         self.assertContains(response, reverse("documents_dashboard"))
 
+    @override_settings(CACHES={"default": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "test_alternative_cannot_access_or_change_hidden_slot_document",
+    }})
     def test_alternative_cannot_access_or_change_hidden_slot_document(self):
         user = self.make_user("documents-hidden", "ALTERNATIVE")
         document = Document.objects.create(

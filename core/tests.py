@@ -2766,6 +2766,10 @@ class DocumentAndStudyPageFlowTests(IntegrationTestCase):
             description="Equations",
         )
 
+    @override_settings(CACHES={"default": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "test_document_dashboard_upload_serve_delete_and_forbid_other_user",
+    }})
     def test_document_dashboard_upload_serve_delete_and_forbid_other_user(self):
         upload = SimpleUploadedFile("statement.txt", b"plain text body", content_type="text/plain")
         with patch("documents.forms.DocumentUploadForm.clean_file", return_value=upload):
