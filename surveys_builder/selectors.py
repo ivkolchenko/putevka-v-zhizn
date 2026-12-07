@@ -1,7 +1,8 @@
 """Запросы аудитории используют существующие UserInfo, курсы и предметы проекта."""
 from django.contrib.auth import get_user_model
 
-from my_study.models import CourseSelection
+from django.db.models import Case, Exists, OuterRef, Q, Value, When
+from my_study.models import CourseSelection, PreparationDirection
 
 
 def block_items(block, questions=None):
@@ -96,6 +97,20 @@ def filter_students(users, data):
                         ('planned_exams', 'user_info__planned_exams__in')]:
         if data.get(key):
             users = users.filter(**{lookup: data[key]})
+    methods = data.get('preparation_methods')
+    if methods:
+        courses = CourseSelection.objects.filter(course__subject__is_olympiad=False)
+        directions = PreparationDirection.objects.filter(subject__is_olympiad=False)
+        matches = Q(pk__in=[])
+        if 'courses' in methods:
+            matches |= Q(pk__in=courses.values('user_id'))
+        for method in ('independently', 'with_tutor_or_school', 'not_started'):
+            if method in methods:
+                selected = directions.filter(**{method: True})
+                if method == 'not_started':
+                    selected = selected.filter(~Exists(courses.filter(user_id=OuterRef('user_id'), course__subject_id=OuterRef('subject_id'))))
+                matches |= Q(pk__in=selected.values('user_id'))
+        users = users.filter(matches)
     enrollment = CourseSelection.objects.all()
     has_course_filter = False
     for key, lookup in [('schools', 'course__school__in'), ('courses', 'course__in'), ('subjects', 'course__subject__in')]:
@@ -112,3 +127,34 @@ def resolve_audience(data):
     if data['mode'] == 'individual':
         return users.filter(pk__in=data['included_users'].values('pk')).order_by('pk')
     return filter_students(users, data)
+
+
+def preparation_subjects(user_ids):
+    """The same direction/course union as my_study.preparation.preparation_rows, in bulk."""
+    result = {pk: set() for pk in user_ids}
+    directions = PreparationDirection.objects.filter(user_id__in=result, subject__is_olympiad=False)
+    courses = CourseSelection.objects.filter(user_id__in=result, course__subject__is_olympiad=False)
+    for records in (directions.values_list('user_id', 'subject_id'), courses.values_list('user_id', 'course__subject_id')):
+        for user_id, subject_id in records:
+            result[user_id].add(subject_id)
+    return {pk: sorted(ids) for pk, ids in result.items()}
+
+
+def result_assignments(survey, form):
+    rows = survey.assignments.select_related('response', 'user')
+    if not form.is_valid():
+        return rows.none()
+    data = form.cleaned_data
+    if any(data.get(key) for key in form.FILTER_FIELDS):
+        users = filter_students(get_user_model().objects.all(), data)
+        rows = rows.filter(user_id__in=users.values('pk'))
+    status = data['response_status']
+    if status == 'unfinished':
+        rows = rows.exclude(response__status='submitted')
+    elif status == 'not_started':
+        rows = rows.filter(response__isnull=True)
+    elif status:
+        rows = rows.filter(response__status=status)
+    return rows.order_by(Case(When(response__isnull=True, then=Value(0)),
+                              When(response__status='draft', then=Value(1)), default=Value(2)),
+                         'recipient_snapshot__name', 'pk')

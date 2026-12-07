@@ -59,7 +59,7 @@ class StaffNote(models.Model):
 class UserInfo(models.Model):
     GENDERS = [('MAN', 'Мужчина'), ('WOMAN', 'Женщина')]
     STATUSES = [('CANDIDATE', 'Кандидат'), ('ALTERNATIVE', 'Альтернативный трек'), ('FINAL STAGE', 'Финалист'), ('SCHOLAR', 'Участник'),
-                ('ALUMNUS', 'Выпускник')]
+                ('ALUMNUS', 'Выпускник'), ('ARCHITECT', 'Архитектор'), ('OLYMPIAD', 'Олимпиадник')]
 
     class SelectionStep(models.TextChoices):
         FORM = "form", "Анкета"
@@ -609,6 +609,9 @@ class UserPersonalData(models.Model):
     class Meta:
         verbose_name = "Персональные данные"
         verbose_name_plural = "Персональные данные"
+        permissions = [
+            ("export_userpersonaldata", "Может выгружать принятые персональные данные"),
+        ]
 
     def __str__(self):
         return f"Персональные данные {self.user}"

@@ -46,12 +46,13 @@ class QuestionBlockForm(forms.ModelForm):
         if self.instance.survey_id:
             self.fields['show_if_option'].queryset = QuestionOptions.objects.filter(
                 question__survey_id=self.instance.survey_id, question__block__position__lt=self.instance.position,
+                question__block__repeat_by_subject=False,
                 question__answer_type__in=['single_choice', 'multiple_choice'],
             ).select_related('question__block').order_by('question__position', 'position', 'pk')
 
     class Meta:
         model = QuestionBlock
-        fields = ['title', 'description', 'show_if_option']
+        fields = ['title', 'description', 'repeat_by_subject', 'show_if_option']
         widgets = {'title': forms.TextInput(attrs={'placeholder': 'Например, «О себе» или «Об учёбе»'}),
                    'description': forms.Textarea(attrs={'rows': 3})}
         labels = {'description': 'Описание (необязательно)'}
@@ -172,9 +173,18 @@ class BlockVisibilityForm(FilterForm):
     planned_exams = forms.ModelMultipleChoiceField(label='Планируемые экзамены', queryset=Subject.objects.all(), required=False)
     schools = forms.ModelMultipleChoiceField(label='Учебные организации / школы курсов', queryset=School.objects.all(), required=False)
     courses = forms.ModelMultipleChoiceField(label='Курсы', queryset=Course.objects.select_related('school', 'subject'), required=False)
+    preparation_methods = forms.MultipleChoiceField(label='Способ подготовки', required=False, choices=[
+        ('courses', 'На курсах'), ('independently', 'Самостоятельно'),
+        ('with_tutor_or_school', 'С репетитором / в школе'), ('not_started', 'Ещё не начал подготовку')])
     steps = forms.MultipleChoiceField(label='Этапы отбора', choices=UserInfo.SelectionStep.choices, required=False)
-    FILTER_FIELDS = ('grades', 'profiles', 'statuses', 'subjects', 'planned_exams', 'schools', 'courses', 'steps')
+    FILTER_FIELDS = ('grades', 'profiles', 'statuses', 'subjects', 'planned_exams', 'schools', 'courses', 'steps', 'preparation_methods')
     active_filters = forms.MultipleChoiceField(required=False, choices=[(key, key) for key in FILTER_FIELDS], widget=forms.MultipleHiddenInput)
+
+
+class ResultFilterForm(BlockVisibilityForm):
+    response_status = forms.ChoiceField(label='Прохождение опроса', required=False, choices=[
+        ('', 'Все получатели'), ('unfinished', 'Все, кто не сдал'), ('not_started', 'Не начинали'),
+        ('draft', 'Сохранили черновик'), ('submitted', 'Отправили ответы')])
 
 
 class AudienceForm(BlockVisibilityForm):

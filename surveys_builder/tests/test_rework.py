@@ -12,6 +12,7 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from my_study.models import Course, CourseSelection, PreparationDirection, School, Subject
 from core.models import RegistrationPersonalData
 from scholar_form.models import UserInfo
 from .. import services
@@ -77,6 +78,48 @@ class ReworkedSurveyTests(TestCase):
         Image.new('RGB', (4, 4), 'blue').save(image, format='PNG')
         return SimpleUploadedFile('sample.png', image.getvalue(), content_type='image/png')
 
+    def test_repeat_for_preparation_subjects_freezes_pages_and_separates_answers(self):
+        math = Subject.objects.create(name='Математика', slug='math')
+        physics = Subject.objects.create(name='Физика', slug='physics')
+        school = School.objects.create(name='Тест')
+        for subject in (math, physics):
+            course = Course.objects.create(subject=subject, school=school, title=subject.name)
+            CourseSelection.objects.create(user=self.it, course=course)
+        PreparationDirection.objects.create(user=self.it, subject=math, independently=True)
+        block = services.save_block(self.survey.pk, self.staff,
+            {'title': 'Подготовка', 'repeat_by_subject': True}, self.version())
+        self.question(block)
+        self.assign(preparation_methods=['independently'])
+        assignment = self.publish()
+        questions = list(assignment_questions(assignment))
+        self.assertEqual([q.block.title for q in questions], ['Подготовка — Математика', 'Подготовка — Физика'])
+        self.client.force_login(self.it)
+        url = reverse('student_surveys:answer', args=[assignment.pk])
+        self.assertContains(self.client.get(url), 'Подготовка — Математика')
+        self.assertEqual(self.client.post(url, {'action': 'next', 'response_revision': 0,
+            f'q_{questions[0].pk}': 'Ответ по математике'}).status_code, 302)
+        self.assertContains(self.client.get(url, {'page': 2}), 'Подготовка — Физика')
+        self.assertEqual(self.client.post(url + '?page=2', {'action': 'submit', 'response_revision': 1,
+            f'q_{questions[1].pk}': 'Ответ по физике'}).status_code, 302)
+        self.assertEqual(set(assignment.response.answers.values_list('value', flat=True)), {'Ответ по математике', 'Ответ по физике'})
+        CourseSelection.objects.filter(user=self.it).delete()
+        PreparationDirection.objects.create(user=self.medic, subject=physics, with_tutor_or_school=True)
+        services.add_recipients(self.survey.pk, self.staff, {'mode': 'filters', 'preparation_methods': ['with_tutor_or_school']}, self.version())
+        self.assertEqual(self.survey.assignments.get(user=self.medic).visible_block_ids, [questions[1].block_id])
+        self.assertEqual(list(assignment_questions(assignment)), questions)
+        self.assertEqual(services.copy_survey(self.survey.pk, self.staff).blocks.count(), 1)
+        self.client.force_login(self.staff)
+        report = reverse('surveys_builder:results', args=[self.survey.pk])
+        self.assertEqual([a.user_id for a in self.client.get(report).context['page_obj']], [self.medic.pk, self.it.pk])
+        response = self.client.get(report, {'response_status': 'unfinished', 'preparation_methods': ['with_tutor_or_school']})
+        self.assertEqual([a.user_id for a in response.context['page_obj']], [self.medic.pk])
+        self.assertEqual(response.context['counts']['total'], 1)
+        export = self.client.get(reverse('surveys_builder:results_csv', args=[self.survey.pk]))
+        contents = b''.join(export.streaming_content).decode()
+        for question in questions:
+            self.assertIn(question.block.title, contents)
+        self.assertIn('Ответ по физике', contents)
+
     def test_create_goes_to_blocks_and_deadline_only_appears_at_assignment(self):
         response = self.client.post(reverse('surveys_builder:constructor'), {'title': 'С нуля'})
         created = SurveysBuilder.objects.get(title='С нуля')
@@ -113,7 +156,7 @@ class ReworkedSurveyTests(TestCase):
         self.assertFalse(AudienceForm({'mode': 'filters', 'grades': ['9']}).is_valid())
         self.assertEqual(BlockVisibilityForm.FILTER_FIELDS, AudienceForm.FILTER_FIELDS)
         self.assertEqual(set(BlockVisibilityForm.FILTER_FIELDS),
-            {'grades', 'profiles', 'statuses', 'subjects', 'planned_exams', 'schools', 'courses', 'steps'})
+            {'grades', 'profiles', 'statuses', 'subjects', 'planned_exams', 'schools', 'courses', 'steps', 'preparation_methods'})
         response = self.client.get(reverse('surveys_builder:audience', args=[self.survey.pk]))
         self.assertContains(response, 'data-filter-choice')
         self.assertContains(response, 'survey-filter-option')

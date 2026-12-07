@@ -9,11 +9,12 @@ from django.db.models import Count, Max
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
+from my_study.models import Subject
 from core.models import Notification, UserNotification
 
 from .forms import AdditionalAudienceForm, AudienceForm, BlockTextSectionForm, BlockVisibilityForm, QuestionBlockForm, QuestionsBuilderForm, ResponseForm, SurveysBuilderForm
 from .models import BlockTextSection, QuestionBlock, QuestionOptions, QuestionsBuilder, SurveyAnswer, SurveyAssignment, SurveyResponse, SurveysBuilder
-from .selectors import assignment_blocks, assignment_questions, block_items, conditional_visibility, filter_students, resolve_audience, student_name, student_queryset
+from .selectors import assignment_blocks, assignment_questions, block_items, conditional_visibility, filter_students, preparation_subjects, resolve_audience, student_name, student_queryset
 
 
 class InvalidForm(Exception):
@@ -350,26 +351,28 @@ def block_visibility(survey, users):
     users = list(users)
     result = {user.pk: [] for user in users}
     base = student_queryset().filter(pk__in=result)
-    for block in survey.blocks.all():
+    subjects = preparation_subjects(result) if survey.blocks.filter(repeat_by_subject=True).exists() else {}
+    for block in survey.blocks.filter(repeat_source=None):
         try:
             form = visibility_form({'visibility_filters': block.visibility_filters})
         except InvalidForm:
             raise ValidationError(f'Проверьте фильтры видимости блока «{block.title}».')
         for user_id in filter_students(base, form.cleaned_data).values_list('pk', flat=True):
-            result[user_id].append(block.pk)
+            if not block.repeat_by_subject or subjects[user_id]:
+                result[user_id].append(block.pk)
     return result
 
 
 def question_visibility(survey, users, blocks):
     result = {user.pk: [] for user in users}
     base = student_queryset().filter(pk__in=result)
-    for question in survey.questions.all():
+    for question in survey.questions.filter(block__repeat_source=None):
         form = visibility_form({'visibility_filters': question.visibility_filters})
         for user_id in filter_students(base, form.cleaned_data).values_list('pk', flat=True):
             if question.block_id in blocks[user_id]:
                 result[user_id].append(question.pk)
-    questions = list(survey.questions.select_related('show_if_option'))
-    all_blocks = list(survey.blocks.select_related('show_if_option'))
+    questions = list(survey.questions.filter(block__repeat_source=None).select_related('show_if_option'))
+    all_blocks = list(survey.blocks.filter(repeat_source=None).select_related('show_if_option'))
     for user_id, ids in result.items():
         allowed = set(ids)
         allowed_blocks = set(blocks[user_id])
@@ -384,7 +387,11 @@ def visibility_fingerprint(survey, ids):
     users = list(student_queryset().filter(pk__in=ids))
     blocks = block_visibility(survey, users)
     questions = question_visibility(survey, users, blocks)
-    return hashlib.sha256(json.dumps({'blocks': blocks, 'questions': questions}, sort_keys=True).encode()).hexdigest()
+    snapshot = {'blocks': blocks, 'questions': questions}
+    repeated = set(survey.blocks.filter(repeat_by_subject=True).values_list('pk', flat=True))
+    if repeated:
+        snapshot['subjects'] = preparation_subjects(pk for pk, visible in blocks.items() if repeated.intersection(visible))
+    return hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
 
 
 def publication_errors(survey):
@@ -487,8 +494,46 @@ def additional_audience(survey, data):
     return form, users, mapping
 
 
+def expand_subject_blocks(survey, blocks, questions):
+    """Materialize one shared, immutable question set per (source block, subject)."""
+    repeated = list(survey.blocks.filter(repeat_by_subject=True))
+    if not repeated:
+        return
+    subjects = preparation_subjects(blocks)
+    catalog = Subject.objects.in_bulk({subject for ids in subjects.values() for subject in ids})
+    for source in repeated:
+        recipients = [pk for pk, visible in blocks.items() if source.pk in visible]
+        original = list(source.questions.order_by('position', 'pk').values_list('pk', flat=True))
+        copies = {block.preparation_subject_id: block for block in source.subject_copies.all()}
+        variants = {}
+        for subject_id in sorted({subject for pk in recipients for subject in subjects[pk]}, key=lambda pk: catalog[pk].name):
+            block = copies.get(subject_id)
+            if block is None:
+                block = clone_block(source, survey, source.position)
+                suffix = ' — ' + catalog[subject_id].name
+                block.title = source.title[:200 - len(suffix)] + suffix
+                block.repeat_by_subject = False
+                block.repeat_source = source
+                block.preparation_subject_id = subject_id
+                block.show_if_option_id = source.show_if_option_id
+                block.save()
+            copied = block.questions.order_by('position', 'pk').values_list('pk', flat=True)
+            variants[subject_id] = (block.pk, list(zip(original, copied, strict=True)))
+        for pk in recipients:
+            visible = set(questions[pk])
+            expanded_blocks, expanded_questions = [], []
+            for subject_id, (block_pk, copied_questions) in variants.items():
+                if subject_id in subjects[pk]:
+                    expanded_blocks.append(block_pk)
+                    expanded_questions.extend(copy_id for original_id, copy_id in copied_questions if original_id in visible)
+            index = blocks[pk].index(source.pk)
+            blocks[pk][index:index + 1] = expanded_blocks
+            questions[pk] = [q for q in questions[pk] if q not in original] + expanded_questions
+
+
 def _assign_users(survey, actor, users, mapping):
     question_mapping = question_visibility(survey, users, mapping)
+    expand_subject_blocks(survey, mapping, question_mapping)
     assignments = []
     for user in users:
         info = getattr(user, 'user_info', None)
@@ -583,7 +628,7 @@ def delete_survey(pk, actor, revision, *, allow_published=False):
 
 def clone_block(source, target, position, option_mapping=None):
     block = QuestionBlock.objects.create(survey=target, title=source.title, description=source.description,
-        position=position, visibility_filters=source.visibility_filters)
+        position=position, visibility_filters=source.visibility_filters, repeat_by_subject=source.repeat_by_subject)
     copies = []
     options = {} if option_mapping is None else option_mapping
     for question in source.questions.prefetch_related('options'):
@@ -610,7 +655,7 @@ def copy_survey(pk, actor):
         audience_configured=False, is_block_template=source.is_block_template)
     copy.included_users.set(source.included_users.all())
     options = {}
-    blocks = [(block, clone_block(block, copy, block.position, options)) for block in source.blocks.all()]
+    blocks = [(block, clone_block(block, copy, block.position, options)) for block in source.blocks.filter(repeat_source=None)]
     for original, cloned in blocks:
         if original.show_if_option_id:
             cloned.show_if_option = options[original.show_if_option_id]

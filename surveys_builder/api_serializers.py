@@ -35,6 +35,7 @@ def block_data(block, *, staff=True, questions=None):
                       for item in block_items(block, questions)]}
     if staff:
         data['visibility_filters'] = block.visibility_filters
+        data['repeat_by_subject'] = block.repeat_by_subject
     return data
 
 
@@ -52,8 +53,8 @@ def survey_data(survey, *, detail=False, staff=True, block_ids=None, question_id
         if detail:
             data['audience'] = AudienceForm.saved_data(survey)
     if detail:
-        blocks = survey.blocks.all() if staff else survey.blocks.filter(pk__in=block_ids or [])
-        questions = survey.questions.all() if staff else survey.questions.filter(block_id__in=block_ids or [])
+        blocks = survey.blocks.filter(repeat_source=None) if staff else survey.blocks.filter(pk__in=block_ids or [])
+        questions = survey.questions.filter(block__repeat_source=None) if staff else survey.questions.filter(block_id__in=block_ids or [])
         if not staff and question_ids is not None:
             questions = questions.filter(pk__in=question_ids)
         questions = list(questions.prefetch_related('options'))

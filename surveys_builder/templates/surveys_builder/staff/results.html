@@ -1,13 +1,20 @@
 {% extends 'surveys_builder/staff/base.html' %}
 {% block builder_content %}
 <h1>Результаты: {{ survey.title }}</h1>
+<form method="get" class="editor-form">
+<label for="{{ filter_form.response_status.id_for_label }}">{{ filter_form.response_status.label }}</label>
+{{ filter_form.response_status }}{{ filter_form.response_status.errors }}
+<details class="advanced" {% if request.GET.active_filters %}open{% endif %}><summary>Фильтры по данным ученика</summary>
+{% include 'surveys_builder/partials/_filter_picker.html' %}
+</details><div class="flow-actions"><button>Применить</button><a href="{% url 'surveys_builder:results' survey.pk %}">Сбросить</a></div>
+</form>
 <p>Получателей: {{ counts.total }}. Ответили: {{ counts.submitted }}. Сохранили черновик: {{ counts.started }}. Не начинали: {{ counts.not_started }}.</p>
 <p>Содержание черновиков ответов сотрудникам не показывается.</p>
 <div class="results-toolbar" role="group" aria-label="Действия с опросом">
     {% if survey.accepts_answers %}
     <a class="btn btn-primary results-primary" href="{% url 'surveys_builder:additional_recipients' survey.pk %}"><i class="bi bi-person-plus" aria-hidden="true"></i>Добавить участников</a>
     {% endif %}
-    <a class="btn btn-outline-secondary" href="{% url 'surveys_builder:results_csv' survey.pk %}" aria-label="Скачать отправленные ответы в CSV" title="Скачать отправленные ответы в CSV"><i class="bi bi-download" aria-hidden="true"></i>Скачать CSV</a>
+    <a class="btn btn-outline-secondary" href="{% url 'surveys_builder:results_csv' survey.pk %}{% if pagination_query %}?{{ pagination_query }}{% endif %}" aria-label="Скачать отправленные ответы в CSV" title="Скачать отправленные ответы в CSV"><i class="bi bi-download" aria-hidden="true"></i>Скачать CSV</a>
     <form method="post" class="results-copy-form" action="{% url 'surveys_builder:survey_copy' survey.pk %}">
         {% csrf_token %}<button class="btn btn-outline-secondary" type="submit"><i class="bi bi-copy" aria-hidden="true"></i>Создать копию</button>
     </form>
@@ -25,7 +32,7 @@
 {% for item in page_obj %}<tr><td>{{ item.recipient_display.name }}{% if item.recipient_display.username %} ({{ item.recipient_display.username }}){% endif %}</td><td>
 {% if item.response.status == 'submitted' %}<a href="{% url 'surveys_builder:response_detail' survey.pk item.response.pk %}">Отправлен {{ item.response.submitted_at }}</a>
 {% elif item.response %}Черновик{% else %}Не начат{% endif %}
-</td></tr>{% empty %}<tr><td colspan="2">Получатели появятся после публикации.</td></tr>{% endfor %}
+</td></tr>{% empty %}<tr><td colspan="2">{% if request.GET %}По выбранным условиям получателей нет.{% else %}Получатели появятся после публикации.{% endif %}</td></tr>{% endfor %}
 </tbody></table>
 {% include 'surveys_builder/partials/_pagination.html' %}
 {% endblock %}
