@@ -16,9 +16,9 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods, require_POST
 
 from . import services
-from .forms import AudienceForm, BlockTextSectionForm, BlockVisibilityForm, QuestionBlockForm, QuestionsBuilderForm, SurveyListFilterForm, SurveysBuilderForm
+from .forms import AdditionalAudienceForm, AudienceForm, BlockTextSectionForm, BlockVisibilityForm, QuestionBlockForm, QuestionsBuilderForm, ResultFilterForm, SurveyListFilterForm, SurveysBuilderForm
 from .models import BlockTextSection, QuestionBlock, SurveyAssignment, SurveyResponse, SurveysBuilder
-from .selectors import assignment_blocks, assignment_questions, conditional_question_ids, conditional_block_ids, block_items, group_questions, resolve_audience, student_name
+from .selectors import assignment_blocks, assignment_questions, conditional_question_ids, conditional_block_ids, block_items, group_questions, resolve_audience, result_assignments, student_name
 
 
 def page(request, template, survey=None, **context):
@@ -143,6 +143,38 @@ def audience(request, pk):
 
 @staff_member_required
 @require_http_methods(['GET', 'POST'])
+def additional_recipients(request, pk):
+    survey = get_survey(pk)
+    try:
+        services.require_additional_audience(survey)
+    except ValidationError as error:
+        return failure(request, error, survey)
+    form = AdditionalAudienceForm(survey=survey)
+    recipients = None
+    if request.method == 'POST':
+        try:
+            action = request.POST.get('action', 'add')
+            if action == 'preview':
+                services.check_revision(survey, request.POST.get('revision'))
+                form, recipients, _ = services.additional_audience(survey, request.POST)
+            elif action == 'add':
+                _, count = services.add_recipients(pk, request.user, request.POST, request.POST.get('revision'))
+                messages.success(request, f'Опрос назначен новым участникам: {count}. Уведомления появились в их кабинетах.')
+                return redirect('surveys_builder:results', pk=pk)
+            else:
+                raise ValidationError('Неизвестное действие.')
+        except services.InvalidForm as error:
+            form = error.form
+        except ValidationError as error:
+            return failure(request, error, survey)
+    return page(request, 'additional_recipients.html', survey, form=form,
+                assigned_count=survey.assignments.count(), available_count=form.fields['included_users'].queryset.count(),
+                recipients=[(student_name(user), user.get_username()) for user in (recipients or [])[:50]],
+                recipient_count=len(recipients) if recipients is not None else None)
+
+
+@staff_member_required
+@require_http_methods(['GET', 'POST'])
 def survey_detail(request, pk):
     survey = get_survey(pk)
     if survey.is_block_template and request.method == 'GET':
@@ -150,8 +182,8 @@ def survey_detail(request, pk):
     form = QuestionsBuilderForm(survey=survey, initial={'block': request.GET.get('block')})
     if request.method == 'POST':
         return failure(request, ValidationError('Добавляйте вопросы на странице выбранного блока.'), survey)
-    questions = list(survey.questions.prefetch_related('options'))
-    sections = group_questions(questions, survey.blocks.prefetch_related('text_sections'))
+    questions = list(survey.questions.filter(block__repeat_source=None).prefetch_related('options'))
+    sections = group_questions(questions, survey.blocks.filter(repeat_source=None).prefetch_related('text_sections'))
     return page(request, 'survey_detail.html', survey, form=form, questions=questions,
                 sections=sections, empty_blocks=[s['block'] for s in sections if not s['items']],
                 structure_ready=bool(sections) and all(s['items'] for s in sections), can_add_block=len(sections) < 50)
@@ -264,8 +296,15 @@ def survey_delete(request, pk):
     survey = get_survey(pk)
     if request.method == 'POST':
         try:
-            services.delete_survey(pk, request.user, request.POST.get('revision'), allow_published=True)
-            messages.success(request, 'Черновик блока удалён.' if survey.is_block_template else 'Опрос и назначения удалены.')
+            action = request.POST.get('action', 'delete')
+            if action == 'archive':
+                services.change_status(pk, request.user, action, request.POST.get('revision'))
+                messages.success(request, 'Опрос перемещён в архив. Содержимое и ответы сохранены.')
+            elif action == 'delete':
+                services.delete_survey(pk, request.user, request.POST.get('revision'), allow_published=True)
+                messages.success(request, 'Черновик блока удалён.' if survey.is_block_template else 'Опрос, назначения и все ответы удалены.')
+            else:
+                raise ValidationError('Неизвестное действие.')
             return redirect('surveys_builder:block_templates' if survey.is_block_template else 'staff_surveys_list')
         except ValidationError as error:
             return failure(request, error, survey)
@@ -280,7 +319,7 @@ def survey_delete(request, pk):
 @require_http_methods(['GET'])
 def preview(request, pk):
     survey = get_survey(pk)
-    questions = list(survey.questions.select_related('block').prefetch_related('options'))
+    questions = list(survey.questions.filter(block__repeat_source=None).select_related('block').prefetch_related('options'))
     errors = services.publication_errors(survey) if survey.is_draft and not survey.is_block_template else []
     recipients = services.audience_for(survey) if survey.is_draft and not survey.is_block_template and not errors else None
     ids = list(recipients.values_list('pk', flat=True)) if recipients is not None else []
@@ -288,7 +327,7 @@ def preview(request, pk):
     recipient_page = Paginator(recipients, 50).get_page(request.GET.get('page')) if recipients is not None else None
     recipient_rows = [(student_name(u), u.get_username()) for u in recipient_page] if recipient_page is not None else []
     return page(request, 'preview.html', survey, errors=errors, publish_token=token,
-                sections=group_questions(questions, survey.blocks.prefetch_related('text_sections')),
+                sections=group_questions(questions, survey.blocks.filter(repeat_source=None).prefetch_related('text_sections')),
                 page_obj=recipient_page, recipients=recipient_rows)
 
 
@@ -330,12 +369,15 @@ def survey_copy(request, pk):
 @staff_member_required
 def results(request, pk):
     survey = get_survey(pk)
-    assignments = survey.assignments.select_related('user', 'response')
+    form = ResultFilterForm(request.GET)
+    assignments = result_assignments(survey, form)
     counts = assignments.aggregate(total=Count('pk'),
                                    submitted=Count('pk', filter=Q(response__status='submitted')),
                                    started=Count('pk', filter=Q(response__status='draft')))
     counts['not_started'] = counts['total'] - counts['submitted'] - counts['started']
-    return page(request, 'results.html', survey, counts=counts,
+    query = request.GET.copy()
+    query.pop('page', None)
+    return page(request, 'results.html', survey, counts=counts, filter_form=form, pagination_query=query.urlencode(),
                 page_obj=Paginator(assignments, 50).get_page(request.GET.get('page')))
 
 
@@ -383,8 +425,9 @@ def csv_cell(value):
 @staff_member_required
 def results_csv(request, pk):
     survey = get_survey(pk)
-    questions = list(survey.questions.select_related('block').prefetch_related('options'))
-    responses = SurveyResponse.objects.filter(assignment__survey=survey, status='submitted').select_related(
+    questions = list(survey.questions.filter(block__repeat_by_subject=False).select_related('block').prefetch_related('options'))
+    assignments = result_assignments(survey, ResultFilterForm(request.GET))
+    responses = SurveyResponse.objects.filter(assignment__in=assignments, status='submitted').select_related(
         'assignment').prefetch_related('answers').order_by('pk')
 
     def rows():

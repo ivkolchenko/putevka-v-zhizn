@@ -16,9 +16,9 @@ from my_study.models import Course, School, Subject
 from . import services
 from .api_serializers import (block_data, question_data, section_data, recipient_data, response_data, submitted_response_data,
                               survey_data)
-from .forms import AudienceForm, BlockVisibilityForm
+from .forms import AdditionalAudienceForm, AudienceForm, BlockVisibilityForm, ResultFilterForm
 from .models import QuestionsBuilder, SurveyAssignment, SurveyResponse, SurveysBuilder
-from .selectors import assignment_blocks, assignment_questions, conditional_block_ids, conditional_question_ids, resolve_audience
+from .selectors import assignment_blocks, assignment_questions, conditional_block_ids, conditional_question_ids, resolve_audience, result_assignments
 
 
 class ApiError(Exception):
@@ -114,8 +114,8 @@ def get_survey(pk):
     return get_object_or_404(SurveysBuilder, pk=pk)
 
 
-def audience_input(data):
-    form = AudienceForm()
+def audience_input(data, form=None):
+    form = form if form is not None else AudienceForm()
     unknown = set(data) - set(form.fields)
     if unknown:
         raise ApiError('unknown_fields', 'Неизвестные поля аудитории: ' + ', '.join(sorted(unknown)))
@@ -147,6 +147,17 @@ def metadata(request):
         'survey_statuses': [{'value': v, 'label': str(label)} for v, label in SurveysBuilder.Status.choices],
         'limits': {'blocks': 50, 'questions': 100, 'options_min': 2, 'options_max': 50, 'page_size_max': 100},
     })
+
+
+@endpoint('POST')
+def additional_recipients(request, pk):
+    form = AdditionalAudienceForm(survey=get_survey(pk))
+    data = payload(request, ('revision', *form.fields))
+    expected = revision(data)
+    selection = audience_input({'mode': 'individual', **{key: value for key, value in data.items() if key != 'revision'}}, form)
+    survey, count = services.add_recipients(pk, request.user, selection, expected)
+    return JsonResponse({'revision': survey.revision, 'added_count': count,
+                         'recipient_count': survey.assignments.count()})
 
 
 @endpoint('GET')
@@ -263,6 +274,8 @@ def question_input(data, question=None):
 
 
 def block_condition_input(data, block=None):
+    if 'repeat_by_subject' in data and type(data['repeat_by_subject']) is not bool:
+        raise ApiError('invalid_type', 'repeat_by_subject: ожидается boolean.')
     option_id = data.get('show_if_option_id', block.show_if_option_id if block else None)
     if option_id is not None and (type(option_id) is not int or option_id < 1):
         raise ApiError('invalid_type', 'show_if_option_id: ожидается ID варианта ответа или null.')
@@ -275,13 +288,13 @@ QUESTION_FIELDS = ('title', 'description', 'answer_type', 'required', 'options',
 @endpoint('GET', 'POST')
 def blocks(request, pk):
     if request.method == 'POST':
-        data = payload(request, ('title', 'description', 'visibility_filters', 'show_if_option_id', 'revision'))
+        data = payload(request, ('title', 'description', 'visibility_filters', 'repeat_by_subject', 'show_if_option_id', 'revision'))
         text_fields(data, ('title', 'description'))
         data['show_if_option'] = block_condition_input(data)
         block = services.save_block(pk, request.user, data, revision(data))
         return JsonResponse({'revision': block.survey.revision, 'block': block_data(block)}, status=201)
     survey = get_survey(pk)
-    return JsonResponse({'revision': survey.revision, 'blocks': [block_data(b) for b in survey.blocks.all()]})
+    return JsonResponse({'revision': survey.revision, 'blocks': [block_data(b) for b in survey.blocks.filter(repeat_source=None)]})
 
 
 @endpoint('GET', 'PATCH', 'DELETE')
@@ -290,13 +303,13 @@ def block_detail(request, pk, block_pk):
     block = get_object_or_404(survey.blocks, pk=block_pk)
     if request.method == 'GET':
         return JsonResponse({'revision': survey.revision, 'block': block_data(block)})
-    data = payload(request, ('revision',) if request.method == 'DELETE' else ('title', 'description', 'visibility_filters', 'show_if_option_id', 'revision'))
+    data = payload(request, ('revision',) if request.method == 'DELETE' else ('title', 'description', 'visibility_filters', 'repeat_by_subject', 'show_if_option_id', 'revision'))
     expected = revision(data)
     if request.method == 'DELETE':
         survey = services.block_action(pk, block_pk, request.user, 'delete', expected)
         return JsonResponse(survey_data(survey, detail=True))
     text_fields(data, ('title', 'description'))
-    values = {name: data.get(name, getattr(block, name)) for name in ('title', 'description', 'visibility_filters')}
+    values = {name: data.get(name, getattr(block, name)) for name in ('title', 'description', 'visibility_filters', 'repeat_by_subject')}
     values['show_if_option'] = block_condition_input(data, block)
     block = services.save_block(pk, request.user, values, expected, block_pk)
     return JsonResponse({'revision': block.survey.revision, 'block': block_data(block)})
@@ -388,7 +401,10 @@ def lifecycle(request, pk, action):
 @endpoint('GET')
 def results(request, pk):
     survey = get_survey(pk)
-    assignments = survey.assignments.select_related('response')
+    form = ResultFilterForm(request.GET)
+    if not form.is_valid():
+        raise services.InvalidForm(form)
+    assignments = result_assignments(survey, form)
     counts = assignments.aggregate(total=Count('pk'),
         submitted=Count('pk', filter=Q(response__status=SurveyResponse.Status.SUBMITTED)),
         started=Count('pk', filter=Q(response__status=SurveyResponse.Status.DRAFT)))
@@ -483,7 +499,8 @@ def my_response(request, pk):
 @endpoint('GET', 'POST')
 def block_templates(request):
     if request.method == 'POST':
-        data = payload(request, ('title', 'description', 'visibility_filters'))
+        data = payload(request, ('title', 'description', 'visibility_filters', 'repeat_by_subject'))
+        block_condition_input(data)
         text_fields(data, ('title', 'description'))
         template = services.create_block_template(request.user, data)
         return JsonResponse(survey_data(template, detail=True), status=201)

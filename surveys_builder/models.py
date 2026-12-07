@@ -51,6 +51,10 @@ class SurveysBuilder(models.Model):
 
 class QuestionBlock(models.Model):
     survey = models.ForeignKey(SurveysBuilder, on_delete=models.CASCADE, related_name='blocks')
+    repeat_by_subject = models.BooleanField('Повторять для каждого предмета подготовки', default=False,
+        help_text='Ученик увидит отдельный блок для каждого предмета из своего раздела подготовки.')
+    repeat_source = models.ForeignKey('self', on_delete=models.CASCADE, null=True, editable=False, related_name='subject_copies')
+    preparation_subject_id = models.PositiveBigIntegerField(null=True, editable=False)
     title = models.CharField('Название блока', max_length=200)
     description = models.TextField('Описание блока', blank=True, max_length=3000)
     position = models.PositiveIntegerField('Порядок', default=1)
@@ -60,14 +64,19 @@ class QuestionBlock(models.Model):
 
     class Meta:
         ordering = ['position', 'pk']
+        constraints = [models.UniqueConstraint(fields=['repeat_source', 'preparation_subject_id'], name='unique_survey_block_subject')]
 
     def __str__(self):
         return self.title
 
     def clean(self):
         super().clean()
+        if self.repeat_by_subject and self.pk and QuestionBlock.objects.filter(show_if_option__question__block=self).exists():
+            raise ValidationError({'repeat_by_subject': 'Сначала измените условия блоков, зависящих от ответа в этом блоке.'})
         if self.show_if_option_id:
             parent = self.show_if_option.question
+            if parent.block.repeat_by_subject:
+                raise ValidationError({'show_if_option': 'Для условия выберите вопрос из блока с одним общим ответом.'})
             if parent.survey_id != self.survey_id or not parent.has_options or parent.block.position >= self.position:
                 raise ValidationError({'show_if_option': 'Выберите вариант вопроса из предыдущего блока этого опроса.'})
 
